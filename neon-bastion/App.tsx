@@ -7,7 +7,9 @@ import { LabScreen } from './src/screens/LabScreen';
 import { VaultScreen } from './src/screens/VaultScreen';
 import { ShopScreen } from './src/screens/ShopScreen';
 import { GameLoop, GameLoopConfig } from './src/engine/GameLoop';
-import { initializeAdService, showRewardedAd } from './src/services/AdService';
+import { requestConsentAndInitialize, showRewardedAd } from './src/services/AdService';
+import { initializeBilling } from './src/services/BillingService';
+import { initializeRemoteConfig } from './src/services/RemoteConfigService';
 import { useMetaStore } from './src/store/useMetaStore';
 import { logEvent } from './src/services/AnalyticsService';
 
@@ -22,7 +24,25 @@ export default function App() {
 
   // Initialize services and game loop once
   useEffect(() => {
-    initializeAdService();
+    const initializeServices = async () => {
+      try {
+        await initializeRemoteConfig();
+      } catch (err) {
+        if (__DEV__) console.warn('[App] RemoteConfig init error:', err);
+      }
+      try {
+        await requestConsentAndInitialize();
+      } catch (err) {
+        if (__DEV__) console.warn('[App] AdService consent/init error:', err);
+      }
+      try {
+        await initializeBilling();
+      } catch (err) {
+        if (__DEV__) console.warn('[App] BillingService init error:', err);
+      }
+    };
+    void initializeServices();
+
     const loop = new GameLoop(
       { fpsMode: useMetaStore.getState().settings.fpsMode } as GameLoopConfig,
       {

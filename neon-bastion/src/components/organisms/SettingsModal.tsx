@@ -13,7 +13,9 @@ import {
   View,
 } from 'react-native';
 import { BorderRadius, Colors, Shadow, Spacing, Typography } from '../../constants/theme';
+import { showPrivacyOptionsForm } from '../../services/AdService';
 import { playHaptic } from '../../services/AudioHapticsService';
+import { restorePurchases } from '../../services/BillingService';
 import { CoreSkin, useMetaStore } from '../../store/useMetaStore';
 import { NeonButton } from '../atoms/NeonButton';
 
@@ -102,12 +104,14 @@ export const SettingsModal = React.memo(function SettingsModal({
   const resetMeta = useMetaStore((s) => s.resetMeta);
 
   const [confirmReset, setConfirmReset] = useState(false);
+  const [restoring, setRestoring] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (!visible) {
       setConfirmReset(false);
+      setRestoring(false);
       setStatusMessage(null);
       if (statusTimerRef.current) {
         clearTimeout(statusTimerRef.current);
@@ -160,21 +164,40 @@ export const SettingsModal = React.memo(function SettingsModal({
     playHaptic('selection');
   };
 
-  const handlePrivacyPress = () => {
+  const handlePrivacyPress = async () => {
     playHaptic('light');
-    if (onOpenPrivacy) {
-      onOpenPrivacy();
-    } else {
+    try {
+      const shown = await showPrivacyOptionsForm();
+      if (!shown) {
+        if (onOpenPrivacy) {
+          onOpenPrivacy();
+        } else {
+          showStatus('Privacy options unavailable');
+        }
+        return;
+      }
       showStatus('Consent preferences updated');
+    } catch {
+      if (onOpenPrivacy) {
+        onOpenPrivacy();
+      } else {
+        showStatus('Privacy options unavailable');
+      }
     }
   };
 
-  const handleRestorePress = () => {
+  const handleRestorePress = async () => {
+    if (restoring) return;
     playHaptic('light');
-    if (onRestorePurchases) {
-      onRestorePurchases();
-    } else {
-      showStatus('Purchases synced');
+    setRestoring(true);
+    try {
+      const result = await restorePurchases();
+      onRestorePurchases?.();
+      showStatus(result.message || 'Purchases synced');
+    } catch {
+      showStatus('Unable to restore purchases right now');
+    } finally {
+      setRestoring(false);
     }
   };
 
@@ -310,6 +333,7 @@ export const SettingsModal = React.memo(function SettingsModal({
               <NeonButton
                 title="RESTORE PURCHASES"
                 onPress={handleRestorePress}
+                loading={restoring}
                 variant="ghost"
                 size="md"
                 fullWidth

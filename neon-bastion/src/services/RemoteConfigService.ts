@@ -53,72 +53,134 @@ export const GameBalances = {
   empCooldown: 45, // seconds
 } as const;
 
-// Initialize RemoteConfig - no-op in __DEV__ if Firebase not linked
+type RemoteConfigModule = typeof import('@react-native-firebase/remote-config');
+
+interface RemoteConfigClient {
+  mod: RemoteConfigModule;
+  instance: ReturnType<RemoteConfigModule['getRemoteConfig']>;
+}
+
+function getRemoteConfigClient(): RemoteConfigClient | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const mod = require('@react-native-firebase/remote-config') as RemoteConfigModule;
+    if (!mod || typeof mod.getRemoteConfig !== 'function') {
+      return null;
+    }
+    return { mod, instance: mod.getRemoteConfig() };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Initialize RemoteConfig - applies defaults and fetches remote params in production.
+ */
 export function initializeRemoteConfig(): void {
-  if (__DEV__) { // __DEV__ is a TypeScript global in Expo
-    // In development, use default configs
-    // Production: Firebase Remote Config would load params here
+  if (__DEV__) {
     console.log('[RemoteConfig] Using development defaults (Firebase not linked)');
     return;
   }
-  // Production: Firebase Remote Config fetch and activate
-  // Firebase.remoteConfig().fetchAndActivate().then(() => {
-  //   const params = Firebase.remoteConfig().getAllParams();
-  //   // Update feature flags and balances from Remote Config
-  // });
+
+  try {
+    const client = getRemoteConfigClient();
+    if (!client) return;
+    client.instance.defaultConfig = {
+      ...FeatureFlags,
+      ...GameBalances,
+    };
+    client.mod.fetchAndActivate(client.instance).catch(() => {});
+  } catch {
+    // Safe no-op when Firebase Remote Config isn't linked
+  }
 }
 
-// Check if a feature flag is enabled
+/**
+ * Check if a feature flag is enabled.
+ */
 export function isFeatureEnabled(flag: keyof typeof FeatureFlags): boolean {
+  const fallback = Boolean(FeatureFlags[flag]);
   if (__DEV__) {
-    return FeatureFlags[flag] as boolean;
+    return fallback;
   }
-  // Production: check Remote Config value - always boolean
-  // return Firebase.remoteConfig().getValue(flag).asBoolean();
-  return FeatureFlags[flag] as boolean;
+
+  try {
+    const client = getRemoteConfigClient();
+    if (!client) return fallback;
+    const val = client.mod.getValue(client.instance, flag);
+    return val.getSource() === 'static' ? fallback : val.asBoolean();
+  } catch {
+    return fallback;
+  }
 }
 
-// Get a game balance value
+/**
+ * Get a game balance value.
+ */
 export function getBalance(key: keyof typeof GameBalances): number {
+  const fallback = GameBalances[key];
   if (__DEV__) {
-    return GameBalances[key];
+    return fallback;
   }
-  // Production: check Remote Config value
-  // return Firebase.remoteConfig().getNumber(key).asNumber();
-  return GameBalances[key];
+
+  try {
+    const client = getRemoteConfigClient();
+    if (!client) return fallback;
+    const val = client.mod.getValue(client.instance, key);
+    return val.getSource() === 'static' ? fallback : val.asNumber();
+  } catch {
+    return fallback;
+  }
 }
 
-// Get a string config value from Remote Config
+/**
+ * Get a string config value from Remote Config.
+ */
 export function getString(key: string): string {
   if (__DEV__) {
-    // Return empty string or default in dev
     return '';
   }
-  // Production: return Firebase.remoteConfig().getValue(key).asString();
-  return '';
+
+  try {
+    const client = getRemoteConfigClient();
+    if (!client) return '';
+    const val = client.mod.getValue(client.instance, key);
+    return val.getSource() === 'static' ? '' : val.asString();
+  } catch {
+    return '';
+  }
 }
 
-// Fetch and activate Remote Config
+/**
+ * Fetch and activate Remote Config.
+ */
 export async function fetchAndActivate(): Promise<boolean> {
   if (__DEV__) {
-    // In dev, just activate with defaults
     return true;
   }
-  // Production: fetch from Firebase
-  // try {
-  //   const updated = await Firebase.remoteConfig().fetchAndActivate();
-  //   return updated;
-  // } catch (e) {
-  //   console.warn('Remote Config fetch failed', e);
-  //   return false;
-  // }
-  return true;
+
+  try {
+    const client = getRemoteConfigClient();
+    if (!client) return false;
+    return await client.mod.fetchAndActivate(client.instance);
+  } catch {
+    return false;
+  }
 }
 
-// Force reload of Remote Config parameters
+/**
+ * Force reload of Remote Config parameters.
+ */
 export function reload(): void {
   if (__DEV__) {
     return;
   }
-  // Production: Firebase remoteConfig().refresh();
+
+  try {
+    const client = getRemoteConfigClient();
+    if (!client) return;
+    client.mod.fetchAndActivate(client.instance).catch(() => {});
+  } catch {
+    // Safe no-op
+  }
 }

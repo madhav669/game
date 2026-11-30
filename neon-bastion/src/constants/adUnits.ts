@@ -26,10 +26,30 @@ export const AdUnits = {
 export type AdUnitKey = 'rewarded' | 'interstitial' | 'banner';
 export type AdUnitPlatform = 'android' | 'ios';
 
-// Safe default: always use test IDs when not in production
+// Static env lookups so Expo Metro inlines EXPO_PUBLIC_* variables at build time
+const ENV_AD_UNITS: Record<AdUnitKey, Record<AdUnitPlatform, string | undefined>> = {
+  rewarded: {
+    android: process.env.EXPO_PUBLIC_ADMOB_REWARDED_ANDROID,
+    ios: process.env.EXPO_PUBLIC_ADMOB_REWARDED_IOS,
+  },
+  interstitial: {
+    android: process.env.EXPO_PUBLIC_ADMOB_INTERSTITIAL_ANDROID,
+    ios: process.env.EXPO_PUBLIC_ADMOB_INTERSTITIAL_IOS,
+  },
+  banner: {
+    android: process.env.EXPO_PUBLIC_ADMOB_BANNER_ANDROID,
+    ios: process.env.EXPO_PUBLIC_ADMOB_BANNER_IOS,
+  },
+};
+
+/**
+ * Returns the Google test ID in __DEV__, or production EXPO_PUBLIC_ADMOB_* override when set.
+ */
 export function getAdUnit(key: AdUnitKey, platform: AdUnitPlatform): string {
-  const unit = AdUnits[key][platform];
-  // In production, this would be overridden by RemoteConfig
-  // For now, return the test ID default
-  return __DEV__ ? unit : unit; // test IDs are safe for both dev and prod
+  const defaultUnit = AdUnits[key][platform];
+  if (__DEV__) {
+    return defaultUnit;
+  }
+  const prodUnit = ENV_AD_UNITS[key][platform];
+  return prodUnit && prodUnit.trim().length > 0 ? prodUnit.trim() : defaultUnit;
 }
