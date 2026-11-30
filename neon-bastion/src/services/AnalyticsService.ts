@@ -7,13 +7,21 @@
 
 // Type definitions for analytics events
 export type AnalyticsEvent =
+  | 'ad_impression'
+  | 'ad_click'
+  | 'force_update_shown'
+  | 'force_update_clicked'
+  | 'shop_purchase'
+  | 'shop_view'
+  | 'revive_shown'
+  | 'revive_watched'
+  | 'core_hp_damage'
+  | 'wave_clear'
   | 'game_start'
   | 'wave_complete'
   | 'game_over'
   | 'ad_watched'
   | 'ad_skipped'
-  | 'shop_purchase'
-  | 'core_damage'
   | 'overdrive_activate'
   | 'emp_used'
   | 'buff_picked_up'

@@ -26,3 +26,4 @@ node_modules/
 
 # Misc
 *.env.local
+google-services.json

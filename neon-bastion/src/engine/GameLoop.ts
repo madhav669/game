@@ -108,6 +108,18 @@ export class GameLoop {
 
   // === Public API ===
 
+  /**
+   * Trigger a screen shake effect
+   * @param intensity Shake intensity: 2 (light), 20 (medium), 30 (heavy)
+   * @param duration Duration in seconds
+   */
+  triggerScreenShake(intensity: number, duration: number): void {
+    this.screenShakeIntensity = intensity;
+    this.screenShakeTime = duration;
+    // Immediately notify callbacks so UI can react
+    this.callbacks.onScreenShake(intensity, duration);
+  }
+
   start(): void {
     if (this.isRunning) return;
     this.isRunning = true;

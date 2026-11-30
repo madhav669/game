@@ -5,6 +5,8 @@
  */
 
 import { AdUnits, AdUnitKey, AdUnitPlatform, getAdUnit } from '../constants/adUnits';
+import { logEvent } from './AnalyticsService';
+import { Platform } from 'react-native';
 
 let adReady = false;
 let adVisible = false;
@@ -25,6 +27,15 @@ export function areAdsAvailable(): boolean {
 // Show rewarded ad - returns promise that resolves when ad is watched
 export async function showRewardedAd(onReward: () => void): Promise<boolean> {
   if (__DEV__) { // __DEV__ is a TypeScript global in Expo
+    // Log ad impression and click in development
+    logEvent('ad_impression', {
+      ad_type: 'rewarded',
+      platform: Platform.OS,
+    });
+    logEvent('ad_click', {
+      ad_type: 'rewarded',
+      platform: Platform.OS,
+    });
     // Simulate rewarded ad completion in development
     onReward();
     return true;
@@ -36,6 +47,14 @@ export async function showRewardedAd(onReward: () => void): Promise<boolean> {
   // return ad.hasRewardedMedia();
 
   // Placeholder - should implement actual AdMob integration
+  logEvent('ad_impression', {
+    ad_type: 'rewarded',
+    platform: Platform.OS,
+  });
+  logEvent('ad_click', {
+    ad_type: 'rewarded',
+    platform: Platform.OS,
+  });
   onReward();
   return true;
 }

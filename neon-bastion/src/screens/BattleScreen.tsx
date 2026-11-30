@@ -3,8 +3,8 @@
  * Fullscreen Skia canvas + HUD overlay + Skill buttons + Ad Boost
  */
 
-import React, { useEffect, useRef, useCallback, useMemo } from 'react';
-import { View, Text, StyleSheet, Dimensions, Platform, TouchableOpacity } from 'react-native';
+import React, { useEffect, useRef, useCallback, useMemo, useState } from 'react';
+import { View, Text, StyleSheet, Dimensions, Platform, TouchableOpacity, AppState } from 'react-native';
 import { useSharedValue, useAnimatedStyle, withTiming, runOnJS, withSpring } from 'react-native-reanimated';
 import { Canvas } from '@shopify/react-native-skia';
 import { PanGestureHandler, GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -12,7 +12,12 @@ import type { PanGestureHandlerGestureEvent } from 'react-native-gesture-handler
 import { GameLoop, GameState } from '../engine/GameLoop';
 import { entityPool } from '../engine/EntityPool';
 import { Renderer } from '../engine/Renderer';
+import { useCoreHitScreenShake, useParticleExplosion } from '../components/Particles';
 import { Colors, Typography, Spacing, BorderRadius, Shadow, Layout, ZIndex } from '../constants/theme';
+import { useMetaStore } from '../store/useMetaStore';
+import { OfflineModal } from './OfflineModal';
+import { logEvent } from '../services/AnalyticsService';
+import { playHaptic, logHapticEvent } from '../services/AudioHapticsService';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 
@@ -282,6 +287,11 @@ export const BattleScreen = React.memo(function BattleScreen({
   const canvasRef = useRef<ReturnType<typeof Canvas>>(null);
   const animationFrameRef = useRef<number>(0);
   const lastTimestampRef = useRef<number>(0);
+  const [showOfflineModal, setShowOfflineModal] = useState(false);
+  const [isFirstMount, setIsFirstMount] = useState(true);
+
+  // Meta store actions for persistence
+  const { addShards, setHighestWave, updateLastActiveAt, addCrate, crates } = useMetaStore();
 
   // Shared values for UI
   const waveRef = useSharedValue(1);
@@ -300,8 +310,25 @@ export const BattleScreen = React.memo(function BattleScreen({
       waveRef.value = wave;
       shardsRef.value = shardsEarned;
       runOnJS(onBuffSelect)(wave);
+
+      // Persist highest wave
+      setHighestWave(wave);
+
+      // Log wave clear event
+      logEvent('wave_clear', {
+        wave,
+        shardsEarned,
+        platform: Platform.OS,
+      });
+
+      // Chance to drop a crate on boss waves (every 10 waves)
+      if (wave % 10 === 0) {
+        addCrate('rare');
+      }
     },
     onGameOver: (finalWave: number, totalShards: number) => {
+      // Persist shards earned this run
+      addShards(totalShards);
       runOnJS(onGameOver)(finalWave, totalShards);
     },
     onShardCollected: (value: number) => {
@@ -310,6 +337,26 @@ export const BattleScreen = React.memo(function BattleScreen({
     onCoreDamaged: (hp: number, maxHp: number) => {
       coreHpRef.value = hp;
       coreMaxHpRef.value = maxHp;
+      // Log core HP damage event
+      logEvent('core_hp_damage', {
+        currentHp: hp,
+        maxHp: maxHp,
+        platform: Platform.OS,
+      });
+      // Play haptic feedback
+      playHaptic('heavy');
+      logHapticEvent('haptic_trigger', { style: 'heavy' });
+      // Trigger screen shake via game loop (intensity: 30=heavy, 20=medium, 2=light)
+      gameLoop.triggerScreenShake(30, 200);
+      // Spawn particles at core position
+      const core = entityPool.getCore();
+      entityPool.spawnParticle('explosion', core.position.x, core.position.y, {
+        count: 16,
+        speed: 80,
+        size: 6,
+        life: 500,
+        color: '#FF33AA',
+      });
     },
     onCoreShieldChanged: (shield: number, maxShield: number) => {
       shieldHpRef.value = shield;
@@ -329,7 +376,29 @@ export const BattleScreen = React.memo(function BattleScreen({
     onSpawnParticles: (kind: string, x: number, y: number, count: number, color: string) => {
       entityPool.spawnParticle(kind as any, x, y, { count, color });
     },
-  }), [onGameOver, onBuffSelect]);
+  }), [onGameOver, onBuffSelect, setHighestWave, addShards, addCrate]);
+
+  // Check for offline earnings on first mount
+  useEffect(() => {
+    if (isFirstMount) {
+      const { getOfflineEarnings } = useMetaStore.getState();
+      const offline = getOfflineEarnings();
+      if (offline) {
+        setShowOfflineModal(true);
+      }
+      setIsFirstMount(false);
+    }
+  }, [isFirstMount]);
+
+  // Update last active time when app backgrounds/foregrounds
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change' as any, (event) => {
+      if (event === 'active') {
+        updateLastActiveAt();
+      }
+    });
+    return () => subscription?.remove?.();
+  }, [updateLastActiveAt]);
 
   // Touch handlers
   const handleTouchStart = useCallback((x: number, y: number) => {
@@ -476,6 +545,13 @@ export const BattleScreen = React.memo(function BattleScreen({
           </View>
         </View>
       )}
+
+      {/* Offline Earnings Modal */}
+      <OfflineModal
+        visible={showOfflineModal}
+        onClose={(doubled) => setShowOfflineModal(false)}
+        testID="offline-modal"
+      />
     </View>
   );
 });
