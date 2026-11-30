@@ -40,6 +40,7 @@ export class WaveManager {
   private enemiesSpawned = 0;
   private enemiesKilled = 0;
   private currentWave = 0;
+  private tier = 1;
 
   // Pre-computed spawn data for waves 1-100 (loops after)
   private waveCache: Map<number, WaveData> = new Map();
@@ -127,9 +128,9 @@ export class WaveManager {
     // Spawn from edges (outside safe zone)
     const { x, y } = this.getSpawnPosition();
 
-    // Scale stats with wave
-    const hpMultiplier = 1 + (wave - 1) * 0.08;
-    const speedMultiplier = 1 + (wave - 1) * 0.015;
+    // Scale stats with wave & tier
+    const hpMultiplier = (1 + (wave - 1) * 0.08) * this.getTierHpMultiplier();
+    const speedMultiplier = (1 + (wave - 1) * 0.015) * this.getTierSpeedMultiplier();
 
     const baseConfig = this.getEnemyBaseConfig(kind);
     const hp = Math.floor(baseConfig.hp * hpMultiplier);
@@ -154,8 +155,8 @@ export class WaveManager {
   private generateBossConfig(wave: number): SpawnScheduleEntry {
     const { x, y } = this.getSpawnPosition(true);
 
-    const hp = Math.floor(500 * Math.pow(1.15, Math.floor(wave / 10)));
-    const speed = 40 + wave * 0.5;
+    const hp = Math.floor(500 * Math.pow(1.15, Math.floor(wave / 10)) * this.getTierHpMultiplier());
+    const speed = (40 + wave * 0.5) * this.getTierSpeedMultiplier();
     const radius = 50 + Math.floor(wave / 10) * 5;
     const scoreValue = 500 + wave * 50;
 
@@ -178,7 +179,7 @@ export class WaveManager {
     const kind = kinds[Math.floor(Math.random() * kinds.length)];
     const { x, y } = this.getSpawnPosition();
 
-    const hpMultiplier = 1 + (wave - 1) * 0.05;
+    const hpMultiplier = (1 + (wave - 1) * 0.05) * this.getTierHpMultiplier();
     const baseConfig = this.getEnemyBaseConfig(kind);
 
     return {
@@ -187,12 +188,20 @@ export class WaveManager {
       x,
       y,
       hp: Math.floor(baseConfig.hp * hpMultiplier * 0.6), // Weaker minions
-      speed: baseConfig.speed * 1.2,
+      speed: baseConfig.speed * 1.2 * this.getTierSpeedMultiplier(),
       radius: baseConfig.radius,
       scoreValue: Math.floor(baseConfig.scoreValue * 0.5),
       shardDropChance: 0.1,
       color: baseConfig.color,
     };
+  }
+
+  private getTierHpMultiplier(): number {
+    return 1 + (this.tier - 1) * 0.65;
+  }
+
+  private getTierSpeedMultiplier(): number {
+    return 1 + (this.tier - 1) * 0.08;
   }
 
   private getEnemyBaseConfig(kind: EnemyKind): {
@@ -272,14 +281,7 @@ export class WaveManager {
     return { x, y };
   }
 
-  // === Public API ===
-
-  setViewport(width: number, height: number): void {
-    if (width <= 0 || height <= 0) return;
-    if (this.config.screenWidth === width && this.config.screenHeight === height) return;
-
-    this.config.screenWidth = width;
-    this.config.screenHeight = height;
+  private rebuildWaveCache(): void {
     this.waveCache.clear();
     this.precomputeWaves();
 
@@ -289,6 +291,28 @@ export class WaveManager {
         this.generateWaveData(this.currentWave);
       this.spawnIndex = Math.min(this.spawnIndex, this.currentWaveData.schedule.length);
     }
+  }
+
+  // === Public API ===
+
+  setTier(tier: number): void {
+    const nextTier = Math.max(1, Math.min(10, Math.floor(tier)));
+    if (this.tier === nextTier) return;
+    this.tier = nextTier;
+    this.rebuildWaveCache();
+  }
+
+  getTier(): number {
+    return this.tier;
+  }
+
+  setViewport(width: number, height: number): void {
+    if (width <= 0 || height <= 0) return;
+    if (this.config.screenWidth === width && this.config.screenHeight === height) return;
+
+    this.config.screenWidth = width;
+    this.config.screenHeight = height;
+    this.rebuildWaveCache();
   }
 
   startWave(wave: number): void {

@@ -20,6 +20,8 @@ export const OfflineModal = React.memo(function OfflineModal({
   const [earnings, setEarnings] = useState<{ shards: number; minutes: number } | null>(null);
 
   const [isClaiming, setIsClaiming] = useState(false);
+  const onCloseRef = React.useRef(onClose);
+  onCloseRef.current = onClose;
 
   const modalAnim = useSharedValue(0);
   const claimAnim = useSharedValue(0);
@@ -34,13 +36,13 @@ export const OfflineModal = React.memo(function OfflineModal({
         setEarnings(offline);
         modalAnim.value = withSpring(1, { damping: 20, stiffness: 300 });
       } else {
-        onClose(false);
+        onCloseRef.current(false);
       }
     } else {
       modalAnim.value = withTiming(0, { duration: 200 });
       setEarnings(null);
     }
-  }, [visible, getOfflineEarnings, onClose]);
+  }, [visible, getOfflineEarnings]);
 
   const handleClaim = (doubled: boolean) => {
     if (isClaiming) return;

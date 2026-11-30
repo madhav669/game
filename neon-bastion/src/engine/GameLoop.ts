@@ -38,6 +38,30 @@ export interface GameLoopCallbacks {
   onBuffSelect: (wave: number) => void;
   onScreenShake: (intensity: number, duration: number) => void;
   onSpawnParticles: (kind: ParticleEntity['particleKind'], x: number, y: number, count: number, color?: string) => void;
+  onEnemyKilled?: (isBoss: boolean) => void;
+  onSkillActivated?: () => void;
+}
+
+export interface MetaBonusInput {
+  upgrades: {
+    turretDamageLvl: number;
+    fireRateLvl: number;
+    coreHealthLvl: number;
+    offlineCapHours: number;
+    critChanceLvl?: number;
+    shardBonusLvl?: number;
+    shieldCapacityLvl?: number;
+  };
+  equippedBonuses?: {
+    damageMult: number;
+    fireRateMult: number;
+    hpBonus: number;
+    shieldBonus: number;
+    shardMult: number;
+    critBonus: number;
+  };
+  coin2x?: boolean;
+  tier?: number;
 }
 
 export interface GameLoopConfig extends Partial<GameConfig> {
@@ -81,6 +105,28 @@ export class GameLoop {
   private metaDamageMult = 1;
   private metaFireRateMult = 1;
   private coreHealthMult = 1;
+  private metaHpBonus = 0;
+  private metaShieldBonus = 0;
+  private appliedMetaShieldBonus = 0;
+  private metaCritChance = 0.08;
+  private metaShardMult = 1;
+  private coin2xMult = 1;
+  private tier = 1;
+  private tierShardMult = 1;
+  private lastEquippedBonuses = {
+    damageMult: 1,
+    fireRateMult: 1,
+    hpBonus: 0,
+    shieldBonus: 0,
+    shardMult: 1,
+    critBonus: 0,
+  };
+
+  // Quest & run counters
+  private killsThisRun = 0;
+  private pendingQuestKills = 0;
+  private pendingQuestSkills = 0;
+  private pendingQuestBossKills = 0;
 
   // In-run upgrades
   private inRunUpgrades: Record<InRunUpgradeKey, number> = {
@@ -190,6 +236,17 @@ export class GameLoop {
     this.adShardMultiplier = Math.max(0, mult);
   }
 
+  setTier(tier: number): void {
+    const nextTier = Math.max(1, Math.min(10, Math.floor(tier)));
+    this.tier = nextTier;
+    this.tierShardMult = 1 + (nextTier - 1) * 0.75;
+    this.waveManager.setTier(nextTier);
+  }
+
+  getTier(): number {
+    return this.tier;
+  }
+
   setGameSpeed(speed: 1 | 1.5 | 2 | 3): void {
     this.gameSpeed = speed;
   }
@@ -208,6 +265,10 @@ export class GameLoop {
     this.resetCombatState(true);
     this.currentWave = 1;
     this.shardsThisRun = 0;
+    this.killsThisRun = 0;
+    this.pendingQuestKills = 0;
+    this.pendingQuestSkills = 0;
+    this.pendingQuestBossKills = 0;
     this.fireCooldown = 0;
     this.waveTransitionTimer = 0;
     this.resetCore();
@@ -257,6 +318,10 @@ export class GameLoop {
     this.lastTimestamp = performance.now();
     this.currentWave = 1;
     this.shardsThisRun = 0;
+    this.killsThisRun = 0;
+    this.pendingQuestKills = 0;
+    this.pendingQuestSkills = 0;
+    this.pendingQuestBossKills = 0;
     this.waveManager.startWave(this.currentWave);
     this.callbacks.onWaveComplete?.(this.currentWave, 0); // Signal wave start
   }
@@ -438,26 +503,57 @@ export class GameLoop {
 
   // === Upgrade Application ===
 
-  applyUpgrades(upgrades: {
-    turretDamageLvl: number;
-    fireRateLvl: number;
-    coreHealthLvl: number;
-    offlineCapHours: number;
-  }): void {
-    // Formula: base * (1 + level * 0.2 / 0.15 / 0.25)
-    this.metaDamageMult = 1 + upgrades.turretDamageLvl * 0.2;
-    this.metaFireRateMult = 1 + upgrades.fireRateLvl * 0.15;
+  applyUpgrades(upgrades: MetaBonusInput['upgrades']): void {
+    this.applyMetaBonuses({ upgrades });
+  }
+
+  applyMetaBonuses(meta: MetaBonusInput): void {
+    const { upgrades } = meta;
+    if (meta.equippedBonuses) {
+      this.lastEquippedBonuses = { ...meta.equippedBonuses };
+    }
+    if (meta.coin2x !== undefined) {
+      this.coin2xMult = meta.coin2x ? 2 : 1;
+    }
+    if (meta.tier !== undefined) {
+      this.setTier(meta.tier);
+    }
+
+    const mod = this.lastEquippedBonuses;
+    this.metaDamageMult = (1 + upgrades.turretDamageLvl * 0.2) * mod.damageMult;
+    this.metaFireRateMult = (1 + upgrades.fireRateLvl * 0.15) * mod.fireRateMult;
     this.coreHealthMult = 1 + upgrades.coreHealthLvl * 0.25;
+    this.metaHpBonus = mod.hpBonus;
+
+    const critLvl = upgrades.critChanceLvl ?? 1;
+    this.metaCritChance = 0.08 + Math.max(0, critLvl - 1) * 0.02 + mod.critBonus;
+    this.critChance = this.metaCritChance;
+
+    const shardLvl = upgrades.shardBonusLvl ?? 1;
+    this.metaShardMult = (1 + Math.max(0, shardLvl - 1) * 0.15) * mod.shardMult;
+
+    const shieldLvl = upgrades.shieldCapacityLvl ?? 1;
+    this.metaShieldBonus = Math.max(0, shieldLvl - 1) * 30 + mod.shieldBonus;
 
     const prevMaxHp = this.core.maxHp || 1;
     const wasFullHp = this.core.hp >= prevMaxHp;
-    const newMaxHp = Math.floor(this.config.coreBaseHp * this.coreHealthMult);
+    const newMaxHp = Math.floor(this.config.coreBaseHp * this.coreHealthMult) + this.metaHpBonus;
     this.core.maxHp = newMaxHp;
     this.core.hp = wasFullHp
       ? newMaxHp
       : Math.min(newMaxHp, Math.max(1, Math.floor((this.core.hp / prevMaxHp) * newMaxHp)));
     this.callbacks.onCoreDamaged(this.core.hp, this.core.maxHp);
-    // Offline cap handled in meta store
+
+    const shieldDelta = this.metaShieldBonus - this.appliedMetaShieldBonus;
+    this.appliedMetaShieldBonus = this.metaShieldBonus;
+    if (shieldDelta !== 0) {
+      this.core.maxShieldHp = Math.max(0, this.core.maxShieldHp + shieldDelta);
+      this.core.shieldHp =
+        shieldDelta > 0
+          ? Math.min(this.core.maxShieldHp, this.core.shieldHp + shieldDelta)
+          : Math.min(this.core.shieldHp, this.core.maxShieldHp);
+      this.callbacks.onCoreShieldChanged(this.core.shieldHp, this.core.maxShieldHp);
+    }
   }
 
   selectBuff(kind: BuffKind): void {
@@ -618,6 +714,7 @@ export class GameLoop {
     this.callbacks.onCoreShieldChanged(this.core.shieldHp, this.core.maxShieldHp);
     playHaptic('heavy');
     playAudio('powerup');
+    this.recordSkillActivated();
     return true;
   }
 
@@ -667,6 +764,7 @@ export class GameLoop {
     this.callbacks.onSpawnParticles('emp', cx, cy, 32, '#9D4EDD');
     playHaptic('heavy');
     playAudio('explosion');
+    this.recordSkillActivated();
     return true;
   }
 
@@ -682,7 +780,13 @@ export class GameLoop {
     this.laserTickTimer = 0;
     playHaptic('heavy');
     playAudio('powerup');
+    this.recordSkillActivated();
     return true;
+  }
+
+  private recordSkillActivated(): void {
+    this.pendingQuestSkills += 1;
+    this.callbacks.onSkillActivated?.();
   }
 
   // === Revive (Second Wind) ===
@@ -735,7 +839,7 @@ export class GameLoop {
       this.core.maxShieldHp = Math.max(0, this.core.maxShieldHp - this.inRunUpgrades.shield * 25);
     }
     this.inRunUpgrades = { damage: 0, fireRate: 0, crit: 0, shield: 0 };
-    this.critChance = 0.08;
+    this.critChance = this.metaCritChance;
     this.critMult = 2.0;
 
     this.evolutions.clear();
@@ -802,8 +906,9 @@ export class GameLoop {
   private resetCore(): void {
     const cx = this.config.screenWidth / 2;
     const cy = this.config.screenHeight / 2;
-    const maxHp = Math.floor(this.config.coreBaseHp * this.coreHealthMult);
-    const maxShield = this.config.coreBaseShield;
+    const maxHp = Math.floor(this.config.coreBaseHp * this.coreHealthMult) + this.metaHpBonus;
+    const maxShield = this.config.coreBaseShield + this.metaShieldBonus;
+    this.appliedMetaShieldBonus = this.metaShieldBonus;
 
     entityPool.resetCore({
       x: cx,
@@ -936,7 +1041,8 @@ export class GameLoop {
     const enemies = entityPool.getActiveEnemies();
     const cx = this.core.position.x;
     const cy = this.core.position.y;
-    const moveDt = dt * this.enemySpeedMult;
+    const tierSpeedMult = 1 + (this.tier - 1) * 0.08;
+    const moveDt = dt * this.enemySpeedMult * tierSpeedMult;
     const slowRadius = this.getSlowAuraRadius();
     const tdStacks = this.buffStacks['timeDilation'] ?? 0;
     const slowFactor = tdStacks > 0 ? Math.min(0.45, 0.25 + (tdStacks - 1) * 0.1) : 0;
@@ -1680,14 +1786,21 @@ export class GameLoop {
 
   private killEnemy(enemy: EnemyEntity, _showNumbers: boolean): void {
     // Score, shards & in-run energy
-    this.shardsThisRun += Math.floor(enemy.scoreValue * this.scoreMult * this.adShardMultiplier);
-    const shardValue = Math.max(1, Math.floor(enemy.scoreValue * this.shardValueMult * this.adShardMultiplier));
+    const metaShardGainMult =
+      this.metaShardMult * this.tierShardMult * this.coin2xMult * this.adShardMultiplier;
+    this.shardsThisRun += Math.floor(enemy.scoreValue * this.scoreMult * metaShardGainMult);
+    const shardValue = Math.max(1, Math.floor(enemy.scoreValue));
     const energyReward = enemy.kind === 'boss' ? 80 : 8 + Math.floor(this.currentWave * 1.5);
     this.energyThisRun += energyReward;
 
-    if (enemy.kind !== 'boss') {
+    this.killsThisRun += 1;
+    this.pendingQuestKills += 1;
+    if (enemy.kind === 'boss') {
+      this.pendingQuestBossKills += 1;
+    } else {
       this.waveManager.registerEnemyKilled();
     }
+    this.callbacks.onEnemyKilled?.(enemy.kind === 'boss');
 
     // Drop shard
     if (Math.random() < enemy.shardDropChance) {
@@ -1817,7 +1930,9 @@ export class GameLoop {
   }
 
   private collectShard(shard: ShardEntity): void {
-    const value = Math.max(1, Math.floor(shard.value * this.shardValueMult * this.adShardMultiplier));
+    const metaShardGainMult =
+      this.metaShardMult * this.tierShardMult * this.coin2xMult * this.adShardMultiplier;
+    const value = Math.max(1, Math.floor(shard.value * this.shardValueMult * metaShardGainMult));
     this.shardsThisRun += value;
     this.totalShardsEarned += value;
     this.callbacks.onShardCollected(value);
@@ -1908,6 +2023,22 @@ export class GameLoop {
 
   getShardsThisRun(): number {
     return this.shardsThisRun;
+  }
+
+  getKillsThisRun(): number {
+    return this.killsThisRun;
+  }
+
+  consumePendingQuestDelta(): { kills: number; skills: number; bossKills: number } {
+    const delta = {
+      kills: this.pendingQuestKills,
+      skills: this.pendingQuestSkills,
+      bossKills: this.pendingQuestBossKills,
+    };
+    this.pendingQuestKills = 0;
+    this.pendingQuestSkills = 0;
+    this.pendingQuestBossKills = 0;
+    return delta;
   }
 
   getTurretAngle(): number {

@@ -47,18 +47,35 @@ export function getResearchTime(currentLevel: number): number {
   return Math.floor(60 * Math.pow(1.3, currentLevel - 1)) * 1000;
 }
 
+export type UpgradeKey =
+  | 'turretDamageLvl'
+  | 'fireRateLvl'
+  | 'coreHealthLvl'
+  | 'offlineCapHours'
+  | 'critChanceLvl'
+  | 'shardBonusLvl'
+  | 'shieldCapacityLvl';
+
+export function getTodayDateKey(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 export function getUpgradeCost(
-  upgradeKey: 'turretDamageLvl' | 'fireRateLvl' | 'coreHealthLvl' | 'offlineCapHours',
+  upgradeKey: UpgradeKey,
   currentLevel: number
 ): number {
-  const baseCosts: Record<
-    'turretDamageLvl' | 'fireRateLvl' | 'coreHealthLvl' | 'offlineCapHours',
-    number
-  > = {
+  const baseCosts: Record<UpgradeKey, number> = {
     turretDamageLvl: 100,
     fireRateLvl: 120,
     coreHealthLvl: 150,
     offlineCapHours: 200,
+    critChanceLvl: 140,
+    shardBonusLvl: 160,
+    shieldCapacityLvl: 130,
   };
   return Math.floor(baseCosts[upgradeKey] * Math.pow(1.5, currentLevel - 1));
 }

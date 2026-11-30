@@ -18,6 +18,7 @@ import { BuffPickerModal } from './BuffPickerModal';
 import { PauseMenu } from '../components/organisms/PauseMenu';
 import { GameOverScreen } from '../components/organisms/GameOverScreen';
 import { ReviveModal } from '../components/molecules/ReviveModal';
+import { DailyHubModal } from '../components/organisms/DailyHubModal';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 
@@ -143,6 +144,9 @@ const HUD = React.memo(function HUD({
   laserReady,
   laserCooldown,
   lastEvolution,
+  selectedTier,
+  hasHubBadge,
+  onOpenDailyHub,
   onOverdrivePress,
   onEMPPress,
   onLaserPress,
@@ -168,6 +172,9 @@ const HUD = React.memo(function HUD({
   laserReady: boolean;
   laserCooldown: number;
   lastEvolution: string | null;
+  selectedTier: number;
+  hasHubBadge: boolean;
+  onOpenDailyHub: () => void;
   onOverdrivePress: () => void;
   onEMPPress: () => void;
   onLaserPress: () => void;
@@ -252,6 +259,22 @@ const HUD = React.memo(function HUD({
             <Text style={{ ...Typography.hudCounterMd, color: Colors.onSurface }}>⏸</Text>
           </TouchableOpacity>
         </View>
+      </View>
+
+      {/* Compact Tier & Missions Pill */}
+      <View style={styles.topSubRow} pointerEvents="box-none">
+        <TouchableOpacity
+          style={styles.dailyHubButton}
+          onPress={onOpenDailyHub}
+          activeOpacity={0.75}
+          testID="hud-daily-hub-button"
+          accessibilityLabel={`Tier ${selectedTier} Missions and Daily Hub`}
+        >
+          <Text style={styles.dailyHubButtonText}>
+            T{selectedTier} • MISSIONS
+          </Text>
+          {hasHubBadge && <View style={styles.hubBadgeDot} testID="hud-daily-hub-badge" />}
+        </TouchableOpacity>
       </View>
 
       {/* Evolution Banner Toast */}
@@ -539,12 +562,18 @@ export const BattleScreen = React.memo(function BattleScreen({
 }) {
   const animationFrameRef = useRef<number>(0);
   const lastSavedShardsRef = useRef<number>(gameLoop.getShardsThisRun());
+  const prevWaveRef = useRef<number>(gameLoop.getCurrentWave());
   const gameOverNotifiedRef = useRef(false);
+  const pausedByHubRef = useRef(false);
+  const tierOnHubOpenRef = useRef<number>(1);
   const [renderTick, setRenderTick] = useState(0);
   const [viewport, setViewport] = useState({ width: SCREEN_WIDTH, height: SCREEN_HEIGHT });
   const [showOfflineModal, setShowOfflineModal] = useState(false);
   const showOfflineModalRef = useRef(showOfflineModal);
   showOfflineModalRef.current = showOfflineModal;
+  const [showDailyHub, setShowDailyHub] = useState(false);
+  const showDailyHubRef = useRef(showDailyHub);
+  showDailyHubRef.current = showDailyHub;
   const [showReviveModal, setShowReviveModal] = useState(false);
   const [reviveUsed, setReviveUsed] = useState(false);
   const [rerollsRemaining, setRerollsRemaining] = useState(2);
@@ -553,13 +582,40 @@ export const BattleScreen = React.memo(function BattleScreen({
   // Meta store state & actions for persistence
   const totalShards = useMetaStore((s) => s.shards);
   const highestWave = useMetaStore((s) => s.highestWave);
+  const selectedTier = useMetaStore((s) => s.selectedTier);
+  const upgrades = useMetaStore((s) => s.upgrades);
+  const equippedModules = useMetaStore((s) => s.equippedModules);
+  const modulesInventory = useMetaStore((s) => s.modulesInventory);
+  const coin2x = useMetaStore((s) => s.entitlements.coin2x);
+  const dailyQuests = useMetaStore((s) => s.dailyQuests);
+  const canClaimLogin = useMetaStore((s) => s.canClaimDailyLogin());
+  const tutorialCompleted = useMetaStore((s) => s.tutorialCompleted);
+  const completeTutorial = useMetaStore((s) => s.completeTutorial);
   const addShards = useMetaStore((s) => s.addShards);
   const setHighestWave = useMetaStore((s) => s.setHighestWave);
   const updateLastActiveAt = useMetaStore((s) => s.updateLastActiveAt);
+  const checkAndUnlockTier = useMetaStore((s) => s.checkAndUnlockTier);
+  const incrementQuestProgress = useMetaStore((s) => s.incrementQuestProgress);
+  const refreshDailyQuestsIfNeeded = useMetaStore((s) => s.refreshDailyQuestsIfNeeded);
 
-  // Check for offline earnings on first mount
+  const hasHubBadge =
+    canClaimLogin ||
+    dailyQuests.some((q) => !q.claimed && q.progress >= q.target);
+
+  const syncMetaBonuses = useCallback(() => {
+    const meta = useMetaStore.getState();
+    gameLoop.applyMetaBonuses({
+      upgrades: meta.upgrades,
+      equippedBonuses: meta.getEquippedBonuses(),
+      coin2x: meta.entitlements.coin2x,
+      tier: meta.selectedTier,
+    });
+  }, [gameLoop]);
+
+  // Check for offline earnings & refresh daily quests on first mount
   useEffect(() => {
     if (isFirstMount) {
+      refreshDailyQuestsIfNeeded();
       const { getOfflineEarnings } = useMetaStore.getState();
       const offline = getOfflineEarnings();
       if (offline) {
@@ -567,7 +623,7 @@ export const BattleScreen = React.memo(function BattleScreen({
       }
       setIsFirstMount(false);
     }
-  }, [isFirstMount]);
+  }, [isFirstMount, refreshDailyQuestsIfNeeded]);
 
   // Update last active time when app backgrounds/foregrounds
   useEffect(() => {
@@ -654,16 +710,51 @@ export const BattleScreen = React.memo(function BattleScreen({
 
   const resetRunAndGoToHub = useCallback(() => {
     lastSavedShardsRef.current = 0;
+    prevWaveRef.current = 1;
     gameOverNotifiedRef.current = false;
     setReviveUsed(false);
     setRerollsRemaining(2);
     setShowReviveModal(false);
 
     gameLoop.restartRun();
-    gameLoop.applyUpgrades(useMetaStore.getState().upgrades);
+    syncMetaBonuses();
     setRenderTick((t) => (t + 1) & 0x7fffffff);
     onQuitToHub?.();
-  }, [gameLoop, onQuitToHub]);
+  }, [gameLoop, syncMetaBonuses, onQuitToHub]);
+
+  const handleOpenDailyHub = useCallback(() => {
+    tierOnHubOpenRef.current = useMetaStore.getState().selectedTier;
+    if (gameLoop.getState() === 'playing') {
+      gameLoop.pause();
+      pausedByHubRef.current = true;
+    } else {
+      pausedByHubRef.current = false;
+    }
+    setShowDailyHub(true);
+    playHaptic('selection');
+    setRenderTick((t) => (t + 1) & 0x7fffffff);
+  }, [gameLoop]);
+
+  const handleCloseDailyHub = useCallback(() => {
+    setShowDailyHub(false);
+    const latestTier = useMetaStore.getState().selectedTier;
+    if (latestTier !== tierOnHubOpenRef.current) {
+      lastSavedShardsRef.current = 0;
+      prevWaveRef.current = 1;
+      gameOverNotifiedRef.current = false;
+      setReviveUsed(false);
+      setRerollsRemaining(2);
+      pausedByHubRef.current = false;
+      gameLoop.setTier(latestTier);
+      gameLoop.restartRun();
+      syncMetaBonuses();
+    } else if (pausedByHubRef.current) {
+      pausedByHubRef.current = false;
+      syncMetaBonuses();
+      gameLoop.resume();
+    }
+    setRenderTick((t) => (t + 1) & 0x7fffffff);
+  }, [gameLoop, syncMetaBonuses]);
 
   const handlePausePress = useCallback(() => {
     gameLoop.pause();
@@ -672,9 +763,10 @@ export const BattleScreen = React.memo(function BattleScreen({
   }, [gameLoop, onPause]);
 
   const handleResume = useCallback(() => {
+    syncMetaBonuses();
     gameLoop.resume();
     setRenderTick((t) => (t + 1) & 0x7fffffff);
-  }, [gameLoop]);
+  }, [gameLoop, syncMetaBonuses]);
 
   const handleRestartWave = useCallback(() => {
     gameLoop.restartCurrentWave();
@@ -695,6 +787,9 @@ export const BattleScreen = React.memo(function BattleScreen({
     handleBuffSelect(randomBuff);
   }, [handleBuffSelect]);
 
+  const handleCloseOfflineModal = useCallback(() => setShowOfflineModal(false), []);
+  const handleCloseReviveModal = useCallback(() => setShowReviveModal(false), []);
+
   const handleReviveAdWatched = useCallback(() => {
     setShowReviveModal(false);
     setReviveUsed(true);
@@ -703,17 +798,34 @@ export const BattleScreen = React.memo(function BattleScreen({
     setRenderTick((t) => (t + 1) & 0x7fffffff);
   }, [gameLoop]);
 
+  // Re-apply meta bonuses whenever upgrades, modules, entitlements, or tier change
+  useEffect(() => {
+    syncMetaBonuses();
+  }, [upgrades, equippedModules, modulesInventory, coin2x, selectedTier, syncMetaBonuses]);
+
   // Game loop
   useEffect(() => {
-    gameLoop.applyUpgrades(useMetaStore.getState().upgrades);
+    syncMetaBonuses();
     if (gameLoop.getState() === 'idle') {
       gameLoop.start();
       setRenderTick((t) => (t + 1) & 0x7fffffff);
     }
 
     const loop = (timestamp: number) => {
-      if (!showOfflineModalRef.current) {
+      if (!showOfflineModalRef.current && !showDailyHubRef.current) {
         gameLoop.update(timestamp);
+        const delta = gameLoop.consumePendingQuestDelta();
+        if (delta.kills > 0) {
+          useMetaStore.getState().incrementQuestProgress('kills', delta.kills);
+        }
+        if (delta.skills > 0) {
+          useMetaStore.getState().incrementQuestProgress('skills', delta.skills);
+        }
+        if (delta.bossKills > 0) {
+          for (let i = 0; i < delta.bossKills; i++) {
+            useMetaStore.getState().addCrate();
+          }
+        }
         setRenderTick((t) => (t + 1) & 0x7fffffff);
       }
       animationFrameRef.current = requestAnimationFrame(loop);
@@ -724,7 +836,7 @@ export const BattleScreen = React.memo(function BattleScreen({
     return () => {
       cancelAnimationFrame(animationFrameRef.current);
     };
-  }, [gameLoop]);
+  }, [gameLoop, syncMetaBonuses]);
 
   // Read live state from GameLoop & EntityPool
   const state = gameLoop.getState();
@@ -742,12 +854,24 @@ export const BattleScreen = React.memo(function BattleScreen({
     }
   }, [shardsThisRun, addShards]);
 
-  // Persist highest wave reached
+  // Persist highest wave reached, unlock tiers, and track wave quest progress
   useEffect(() => {
     if (currentWave > 0 && currentWave > highestWave) {
       setHighestWave(currentWave);
     }
-  }, [currentWave, highestWave, setHighestWave]);
+    if (currentWave > 0) {
+      checkAndUnlockTier(currentWave);
+    }
+    if (currentWave < prevWaveRef.current) {
+      prevWaveRef.current = currentWave;
+    } else if (currentWave > prevWaveRef.current) {
+      const wavesCleared = currentWave - prevWaveRef.current;
+      if (prevWaveRef.current > 0) {
+        incrementQuestProgress('waves', wavesCleared);
+      }
+      prevWaveRef.current = currentWave;
+    }
+  }, [currentWave, highestWave, setHighestWave, checkAndUnlockTier, incrementQuestProgress]);
 
   // Notify external onGameOver callback once per gameOver transition
   useEffect(() => {
@@ -853,6 +977,9 @@ export const BattleScreen = React.memo(function BattleScreen({
         laserReady={laserState.ready}
         laserCooldown={laserState.cooldown}
         lastEvolution={lastEvolution}
+        selectedTier={selectedTier}
+        hasHubBadge={hasHubBadge}
+        onOpenDailyHub={handleOpenDailyHub}
         onOverdrivePress={handleOverdrivePress}
         onEMPPress={handleEMPPress}
         onLaserPress={handleLaserPress}
@@ -860,6 +987,32 @@ export const BattleScreen = React.memo(function BattleScreen({
         onPausePress={handlePausePress}
         testID="hud-overlay"
       />
+
+      {/* Quick Onboarding Banner (first launch only) */}
+      {!tutorialCompleted && (
+        <View style={styles.onboardingWrap} pointerEvents="box-none" testID="onboarding-banner">
+          <View style={styles.onboardingBanner}>
+            <Text
+              style={styles.onboardingText}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+            >
+              Turret auto-fires! Drag anywhere to Manual Overclock (+25% SPD)
+            </Text>
+            <TouchableOpacity
+              style={styles.onboardingBtn}
+              onPress={() => {
+                completeTutorial();
+                playHaptic('light');
+              }}
+              activeOpacity={0.8}
+              testID="onboarding-got-it"
+            >
+              <Text style={styles.onboardingBtnText}>GOT IT</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
 
       {/* Action Dock: In-Run Upgrades + Compact Ad Boost */}
       <ActionDock
@@ -874,7 +1027,7 @@ export const BattleScreen = React.memo(function BattleScreen({
 
       {/* Pause Menu */}
       <PauseMenu
-        visible={state === 'paused'}
+        visible={state === 'paused' && !showDailyHub}
         onResume={handleResume}
         onRestart={handleRestartWave}
         onQuit={resetRunAndGoToHub}
@@ -937,8 +1090,15 @@ export const BattleScreen = React.memo(function BattleScreen({
       {/* Offline Earnings Modal */}
       <OfflineModal
         visible={showOfflineModal}
-        onClose={() => setShowOfflineModal(false)}
+        onClose={handleCloseOfflineModal}
         testID="offline-modal"
+      />
+
+      {/* Daily Hub Modal (Missions, 7-Day Login, Tiers) */}
+      <DailyHubModal
+        visible={showDailyHub}
+        onClose={handleCloseDailyHub}
+        testID="daily-hub-modal"
       />
     </View>
   );
@@ -1030,6 +1190,74 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     ...Shadow.glass,
+  },
+  topSubRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-start',
+    paddingHorizontal: Spacing.margin,
+    marginTop: 2,
+  },
+  dailyHubButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: Spacing.sm,
+    paddingVertical: 4,
+    borderRadius: BorderRadius.full,
+    backgroundColor: 'rgba(20, 25, 35, 0.9)',
+    borderWidth: 1,
+    borderColor: Colors.borderNeon,
+    ...Shadow.glass,
+  },
+  dailyHubButtonText: {
+    ...Typography.labelSm,
+    fontSize: 10,
+    color: Colors.primary,
+  },
+  hubBadgeDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: Colors.tertiary,
+  },
+  onboardingWrap: {
+    position: 'absolute',
+    left: Spacing.sm,
+    right: Spacing.sm,
+    bottom: 96,
+    zIndex: ZIndex.hudOverlay + 1,
+    alignItems: 'center',
+  },
+  onboardingBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    width: '100%',
+    backgroundColor: 'rgba(20, 25, 35, 0.94)',
+    borderRadius: BorderRadius.full,
+    borderWidth: 1,
+    borderColor: Colors.primary,
+    paddingVertical: 6,
+    paddingLeft: Spacing.md,
+    paddingRight: 6,
+    ...Shadow.neonGlow(Colors.primary, 0.25),
+  },
+  onboardingText: {
+    ...Typography.bodySm,
+    fontSize: 11,
+    color: Colors.text,
+    flex: 1,
+  },
+  onboardingBtn: {
+    paddingHorizontal: Spacing.sm,
+    paddingVertical: 4,
+    borderRadius: BorderRadius.full,
+    backgroundColor: Colors.primary,
+  },
+  onboardingBtnText: {
+    ...Typography.labelSm,
+    fontSize: 10,
+    color: Colors.bg,
   },
   evolutionBanner: {
     alignSelf: 'center',
