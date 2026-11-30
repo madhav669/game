@@ -1,44 +1,22 @@
 import React, { useRef, useEffect, useState } from 'react';
-import { Canvas, Path, Skia, BlendMode, Paint, useCanvasRef, Circle, useValue } from '@shopify/react-native-skia';
+import { Canvas, Circle, BlendMode, Group as G } from '@shopify/react-native-skia';
 import { useSharedValue, useDerivedValue, withTiming, withSpring } from 'react-native-reanimated';
-import { logHapticEvent } from '../../services/AudioHapticsService';
+import { Colors } from '../constants/theme';
 
 type Particle = {
   x: number;
   y: number;
   vx: number;
   vy: number;
-  life: number; // 0-1, decreasing
+  life: number;
   color: string;
   size: number;
 };
 
-type ParticlePreset = {
-  name: string;
-  color: string;
-  particleCount: number;
-  gravity: number;
-};
-
-const presets: Record<string, ParticlePreset> = {
-  shard: {
-    name: 'shard',
-    color: '#00FFAA',
-    particleCount: 8,
-    gravity: 200,
-  },
-  neon: {
-    name: 'neon',
-    color: '#FF00FF',
-    particleCount: 12,
-    gravity: 150,
-  },
-  core: {
-    name: 'core',
-    color: '#FF33AA',
-    particleCount: 16,
-    gravity: 250,
-  },
+const presets: Record<string, { color: string; particleCount: number; gravity: number }> = {
+  shard: { color: Colors.shard, particleCount: 8, gravity: 200 },
+  neon: { color: Colors.primary, particleCount: 12, gravity: 150 },
+  core: { color: Colors.secondary, particleCount: 16, gravity: 250 },
 };
 
 export const ParticleExplosion = ({
@@ -52,17 +30,14 @@ export const ParticleExplosion = ({
   preset?: 'shard' | 'neon' | 'core';
   onComplete?: () => void;
 }) => {
-  const canvasRef = useRef<Canvas | null>(null);
   const particles = useRef<Particle[]>([]);
-  const animationProgress = useValue(0);
-  const startTime = useValue(Date.now());
+  const animationProgress = useSharedValue(0);
+  const startTime = useSharedValue(Date.now());
 
   const presetInfo = presets[preset];
 
-  // Initialize particles on mount or when x/y changes
   useEffect(() => {
     const particleList: Particle[] = [];
-    const particleColors = presetInfo.color.split('');
 
     for (let i = 0; i < presetInfo.particleCount; i++) {
       const angle = (i / presetInfo.particleCount) * Math.PI * 2;
@@ -82,12 +57,12 @@ export const ParticleExplosion = ({
     }
 
     particles.current = particleList;
-    startTime.current = Date.now();
+    startTime.value = Date.now();
+    animationProgress.value = 0;
   }, [x, y, preset]);
 
-  // Animation loop - update particle positions
   useDerivedValue(() => {
-    if (particles.current.length === 0 || animationProgress.current >= 1) {
+    if (particles.current.length === 0 || animationProgress.value >= 1) {
       if (onComplete) {
         setTimeout(() => onComplete(), 10);
       }
@@ -95,43 +70,40 @@ export const ParticleExplosion = ({
     }
 
     const now = Date.now();
-    const elapsed = now - startTime.current;
-    const duration = 800; // 800ms total
+    const elapsed = now - startTime.value;
+    const duration = 800;
 
     const t = Math.min(elapsed / duration, 1);
 
     particles.current = particles.current.map(p => {
-      // Apply gravity
       p.vy += presetInfo.gravity * (t / duration) * 0.016;
       p.x += p.vx * (1 - t);
       p.y += p.vy * (1 - t);
       p.life = 1 - t;
-
       return p;
     });
 
-    // Complete when all particles fade out
     const allDead = particles.current.every(p => p.life <= 0 || p.y > 1000);
     if (allDead && onComplete) {
       setTimeout(() => onComplete(), 50);
     }
 
-    animationProgress.current = t;
+    animationProgress.value = t;
   }, [animationProgress]);
 
   return (
-    <Canvas ref={canvasRef} style={{ width: 100, height: 100 }}>
+    <Canvas style={{ width: 100, height: 100 }}>
 
       {particles.current.map((p, i) => (
-        <g key={i}>
+        <G key={i}>
           <Circle
             cx={p.x}
             cy={p.y}
             r={p.size * p.life}
             color={p.color}
-            blendMode={BlendMode.Plus}
+            blendMode={BlendMode.Plus as any}
           />
-        </g>
+        </G>
       ))}
     </Canvas>
   );
@@ -146,9 +118,9 @@ export const useParticleExplosion = ({
   y: number;
   preset?: 'shard' | 'neon' | 'core';
 }) => {
-  const [completed, setCompleted] = React.useState(false);
+  const [completed, setCompleted] = useState(false);
 
-  React.useEffect(() => {
+  useEffect(() => {
     setCompleted(false);
     const timeout = setTimeout(() => {
       setCompleted(true);
@@ -168,7 +140,6 @@ export const CoreHitScreenShake = ({
   const shakeOffset = useSharedValue(0);
 
   useEffect(() => {
-    // Trigger shake based on intensity
     const amplitude = { light: 5, medium: 15, heavy: 30 }[intensity];
     const duration = 200;
 
@@ -181,24 +152,26 @@ export const CoreHitScreenShake = ({
     );
   }, [intensity]);
 
+  // Return the shared value directly for reanimated use
   return shakeOffset;
 };
 
 export const useCoreHitScreenShake = (intensity = 'medium') => {
   const shakeOffset = useSharedValue(0);
 
-  React.useEffect(() => {
+  useEffect(() => {
     const amplitude = { light: 5, medium: 15, heavy: 30 }[intensity];
     const duration = 200;
 
     shakeOffset.value = withTiming(
-      amplitude,
+      amplitude as any,
       { duration },
       () => {
-        shakeOffset.value = withSpring(0, { damping: 15, stiffness: 200 });
+        shakeOffset.value = withSpring(0, { damping: 15, stiffness: 200 } as any);
       }
     );
   }, [intensity]);
 
+  // Return the shared value directly for reanimated use, not .value
   return shakeOffset;
 };

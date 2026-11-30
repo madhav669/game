@@ -1,5 +1,6 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { View, StyleSheet } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { BottomNav } from './src/components/BottomNav';
 import { BattleScreen } from './src/screens/BattleScreen';
 import { LabScreen } from './src/screens/LabScreen';
@@ -10,11 +11,11 @@ import { entityPool } from './src/engine/EntityPool';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<'battle' | 'lab' | 'vault' | 'shop'>('battle');
-  const gameLoopRef = useRef<GameLoop | null>(null);
+  const [gameLoop, setGameLoop] = useState<GameLoop | null>(null);
 
   // Initialize game loop once
   useEffect(() => {
-    gameLoopRef.current = new GameLoop({ fpsMode: 'adaptive' } as GameLoopConfig, {
+    const loop = new GameLoop({ fpsMode: 'adaptive' } as GameLoopConfig, {
       onWaveComplete: (wave, shardsEarned) => {
         // Handle wave complete
       },
@@ -29,15 +30,16 @@ export default function App() {
       onScreenShake: (intensity, duration) => {},
       onSpawnParticles: (kind, x, y, count, color) => {},
     });
+    setGameLoop(loop);
     return () => {
-      gameLoopRef.current?.destroy();
+      loop.destroy();
     };
   }, []);
 
   const screens = {
-    battle: gameLoopRef.current ? (
+    battle: gameLoop ? (
       <BattleScreen
-        gameLoop={gameLoopRef.current}
+        gameLoop={gameLoop}
         onPause={() => setActiveTab('battle')}
         onGameOver={(wave, shards) => {
           setActiveTab('battle');
@@ -55,10 +57,12 @@ export default function App() {
   const onTabChange = (tab: 'battle' | 'lab' | 'vault' | 'shop') => setActiveTab(tab);
 
   return (
-    <View style={styles.container}>
-      {screens[activeTab]}
-      {activeTab === 'battle' && <BottomNav activeTab={activeTab} onTabChange={onTabChange} />}
-    </View>
+    <GestureHandlerRootView style={styles.container}>
+      <View style={styles.container}>
+        {screens[activeTab]}
+        {activeTab === 'battle' && <BottomNav activeTab={activeTab} onTabChange={onTabChange} />}
+      </View>
+    </GestureHandlerRootView>
   );
 }
 

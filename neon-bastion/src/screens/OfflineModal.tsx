@@ -2,10 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, SafeAreaView, Animated } from 'react-native';
 import { Canvas, Path, Skia } from '@shopify/react-native-skia';
 import { useSharedValue, useAnimatedStyle, withTiming, withSpring, interpolate } from 'react-native-reanimated';
-import { Colors, Spacing, BorderRadius, Typography, Shadow } from '../../constants/theme';
+import { Colors, Spacing, BorderRadius, Typography, Shadow } from '../constants/theme';
 import { NeonButton } from '../components/atoms/NeonButton';
-import { formatDuration } from '../../services/TimeService';
-import { useMetaStore } from '../../store/useMetaStore';
+import { formatDuration } from '../services/TimeService';
+import { useMetaStore } from '../store/useMetaStore';
 
 export const OfflineModal = React.memo(function OfflineModal({
   visible,
@@ -55,17 +55,17 @@ export const OfflineModal = React.memo(function OfflineModal({
   const animatedStyle = useAnimatedStyle(() => ({
     opacity: modalAnim.value,
     transform: [{ scale: withSpring(modalAnim.value, { damping: 20, stiffness: 300 }) }],
-  }));
+  })) as any;
 
   const claimAnimatedStyle = useAnimatedStyle(() => ({
     opacity: claimAnim.value,
     transform: [{ translateY: interpolate(claimAnim.value, [0, 1], [0, -50]) }],
-  }));
+  })) as any;
 
   const particleAnimatedStyle = useAnimatedStyle(() => ({
     opacity: interpolate(particleAnim.value, [0, 1], [1, 0]),
     transform: [{ translateY: interpolate(particleAnim.value, [0, 1], [0, -80]) }],
-  }));
+  })) as any;
 
   const createShardPath = () => {
     const builder = Skia.PathBuilder.Make();
@@ -136,7 +136,7 @@ export const OfflineModal = React.memo(function OfflineModal({
         {/* Action Buttons */}
         <View style={styles.buttonRow} testID="offline-buttons">
           <NeonButton
-            variant="outline"
+            variant="ghost"
             size="lg"
             onPress={() => handleClaim(false)}
             testID="offline-claim-1x"
@@ -212,7 +212,7 @@ const Particle = React.memo(function Particle({ index, delay }: { index: number;
   }));
 
   return (
-    <Animated.View style={[styles.particle, animatedStyle]}>
+    <Animated.View style={[styles.particle, animatedStyle as any]}>
       <Canvas style={{ width: 10, height: 10 }}>
         <Path
           path={(() => {

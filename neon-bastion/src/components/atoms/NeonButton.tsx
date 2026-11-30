@@ -8,7 +8,8 @@ import { View, Text, StyleSheet, TouchableOpacity, ViewStyle, TextStyle } from '
 import { Colors, Typography, Spacing, BorderRadius, Shadow } from '../../constants/theme';
 
 interface NeonButtonProps {
-  title: string;
+  title?: string;
+  children?: React.ReactNode;
   onPress: () => void;
   variant?: 'primary' | 'secondary' | 'danger' | 'ghost';
   size?: 'sm' | 'md' | 'lg';
@@ -37,6 +38,7 @@ const SIZE_STYLES = {
 
 export const NeonButton = React.memo(function NeonButton({
   title,
+  children,
   onPress,
   variant = 'primary',
   size = 'md',
@@ -109,9 +111,13 @@ export const NeonButton = React.memo(function NeonButton({
         </View>
       )}
       {!loading && leftIcon && <View testID={`${testID}-left-icon`}>{leftIcon}</View>}
-      <Text style={textStyle} testID={`${testID}-text`} numberOfLines={1}>
-        {title}
-      </Text>
+      {children ? (
+        <>{children}</>
+      ) : (
+        <Text style={textStyle} testID={`${testID}-text`} numberOfLines={1}>
+          {title}
+        </Text>
+      )}
       {!loading && rightIcon && <View testID={`${testID}-right-icon`}>{rightIcon}</View>}
     </TouchableOpacity>
   );

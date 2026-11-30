@@ -2,9 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, SafeAreaView, ScrollView, Animated } from 'react-native';
 import { Canvas, Path, Skia } from '@shopify/react-native-skia';
 import { useSharedValue, useAnimatedStyle, withTiming, withSpring, useDerivedValue, interpolate } from 'react-native-reanimated';
-import { Colors, Spacing, BorderRadius, Typography, Shadow } from '../../constants/theme';
-import { useMetaStore } from '../../store/useMetaStore';
-import { getCrateDuration, getCrateRewards, formatCountdown, formatDuration } from '../../services/TimeService';
+import { Colors, Spacing, BorderRadius, Typography, Shadow } from '../constants/theme';
+import { useMetaStore } from '../store/useMetaStore';
+import { getCrateDuration, getCrateRewards, formatCountdown, formatDuration } from '../services/TimeService';
 import { NeonCard } from '../components/atoms/NeonCard';
 import { NeonButton } from '../components/atoms/NeonButton';
 import { ProgressBar } from '../components/atoms/ProgressBar';
@@ -57,7 +57,7 @@ const createLockIconPath = () => {
   const builder = Skia.PathBuilder.Make();
   builder.moveTo(16, 10);
   builder.lineTo(16, 6);
-  builder.rArcTo(24, 6, 24, 10, 8, true, true);
+  builder.rArcTo(8, 8, 0, true, true, 8, 8);
   builder.lineTo(24, 18);
   builder.lineTo(16, 18);
   builder.close();
@@ -287,9 +287,9 @@ export const VaultScreen = React.memo(function VaultScreen({ testID }: { testID?
   const [claimAnimations, setClaimAnimations] = useState<Record<number, Animated.Value>>({});
   const [particleAnimations, setParticleAnimations] = useState<Record<number, Animated.Value>>({});
 
-  const checkCrates = () => {
+  const checkCrates = (crates: (CrateSlot | null)[]) => {
     const now = Date.now();
-    const updated = crates.map((crate) => {
+    const updated = crates.map((crate: CrateSlot | null): CrateSlot | null => {
       if (crate && crate.status === 'unlocking' && crate.unlocksAt && now >= crate.unlocksAt) {
         return { ...crate, status: 'ready' as const };
       }
@@ -298,7 +298,7 @@ export const VaultScreen = React.memo(function VaultScreen({ testID }: { testID?
   };
 
   useEffect(() => {
-    const interval = setInterval(checkCrates, 1000);
+    const interval = setInterval(() => checkCrates(crates as (CrateSlot | null)[]), 1000);
     return () => clearInterval(interval);
   }, [crates]);
 
@@ -343,7 +343,13 @@ export const VaultScreen = React.memo(function VaultScreen({ testID }: { testID?
     }
   };
 
-  const getEmptySlots = () => crates.filter((c) => c === null).length;
+  const getEmptySlots = (): number => {
+  let count = 0;
+  for (const c of crates) {
+    if (c === null) count++;
+  }
+  return count;
+};
 
   return (
     <SafeAreaView style={styles.container} testID={testID}>
@@ -477,7 +483,7 @@ const VaultSlot = React.memo(function VaultSlot({
   if (isEmpty) {
     return (
       <TouchableOpacity
-        style={[styles.slot, styles.slotEmpty, animatedStyle]}
+        style={[styles.slot, styles.slotEmpty, animatedStyle as any]}
         onPress={() => {}}
         testID={testID}
         activeOpacity={0.7}
@@ -516,14 +522,14 @@ const VaultSlot = React.memo(function VaultSlot({
 
   return (
     <TouchableOpacity
-      style={[styles.slot, animatedStyle]}
+      style={[styles.slot, animatedStyle as any]}
       onPress={() => {}}
       activeOpacity={0.85}
       testID={testID}
       accessibilityLabel={`${crate.rarity} crate, ${isLocked ? 'locked' : isUnlocking ? `unlocking, ${formatCountdown(timeRemaining.value)}` : 'ready to claim'}`}
     >
       <View style={styles.slotContent}>
-        <View style={styles.crateVisual, { borderColor: crateColor }}>
+        <View style={{ ...styles.crateVisual, borderColor: crateColor }}>
           {crateIcon(crateColor)}
 
           {isUnlocking && (
@@ -566,14 +572,14 @@ const VaultSlot = React.memo(function VaultSlot({
           )}
 
           {claimAnimatedStyle && (
-            <Animated.View style={[styles.claimEffect, claimAnimatedStyle]}>
+            <Animated.View style={[styles.claimEffect, claimAnimatedStyle as any]}>
               <Text style={styles.claimText}>+{rewards.shards.toLocaleString()} SHARDS</Text>
               <Text style={styles.claimGems}>+{rewards.gems} GEMS</Text>
             </Animated.View>
           )}
 
           {particleAnimatedStyle && (
-            <Animated.View style={[styles.particleContainer, particleAnimatedStyle]} testID={`${testID}-particles`}>
+            <Animated.View style={[styles.particleContainer, particleAnimatedStyle as any]} testID={`${testID}-particles`}>
               {Array.from({ length: 12 }).map((_, i) => (
                 <Particle key={i} index={i} color={crateColor} />
               ))}
@@ -676,7 +682,7 @@ const Particle = React.memo(function Particle({ index, color }: { index: number;
   React.useEffect(() => {
     translateX.value = withTiming(Math.cos(angle) * distance, { duration: 800, easing: (t) => 1 - Math.pow(1 - t, 3) });
     translateY.value = withTiming(Math.sin(angle) * distance, { duration: 800, easing: (t) => 1 - Math.pow(1 - t, 3) });
-    opacity.value = withTiming(0, { duration: 800, delay: 200 });
+    opacity.value = withTiming(0, { duration: 800, delay: 200 } as any);
     scale.value = withTiming(1, { duration: 400 });
   }, []);
 
@@ -690,7 +696,7 @@ const Particle = React.memo(function Particle({ index, color }: { index: number;
   }));
 
   return (
-    <Animated.View style={[styles.particle, animatedStyle]}>
+    <Animated.View style={[styles.particle, animatedStyle as any]}>
       <Canvas style={{ width: 8, height: 8 }}>
         <Path
           path={(() => {

@@ -16,6 +16,12 @@ export const Colors = {
   surfaceContainerHigh: '#272A31',
   surfaceContainerHighest: '#32353C',
 
+  // Aliases for backward compatibility
+  bg: '#0B0E14',
+  text: '#E1E2EB',
+  textMuted: '#B9CACB',
+  border: '#849495',
+
   // Primary Accents
   primary: '#00F0FF',           // Electric Cyan - Core/Player/CTA
   primaryContainer: '#00DBE9',
@@ -34,6 +40,10 @@ export const Colors = {
   onTertiary: '#412D00',
   onTertiaryContainer: '#7D5800',
 
+  // Reward specific (aliases)
+  shard: '#FFB800',             // Shard currency
+  gem: '#00F0FF',               // Gem currency (cyan)
+
   // Extended Semantic Accents
   neonPurple: '#9D4EDD',        // Special abilities, tech unlocks
   emeraldGreen: '#00E676',      // Ad-boost rewards, health regen, confirmations
@@ -50,6 +60,8 @@ export const Colors = {
   error: '#FFB4AB',
   errorContainer: '#93000A',
   onError: '#690005',
+  warning: '#FFB800',
+  success: '#00E676',
 
   // Glassmorphism
   glassBg: 'rgba(19, 24, 36, 0.72)',
@@ -78,6 +90,24 @@ export const Typography = {
     fontWeight: '600' as const,
     lineHeight: 24,
     letterSpacing: 0,
+  },
+
+  // h2 heading
+  h2: {
+    fontFamily: 'SpaceGrotesk_700Bold',
+    fontSize: 20,
+    fontWeight: '700' as const,
+    lineHeight: 28,
+    letterSpacing: -0.4,
+  },
+
+  // h3 heading
+  h3: {
+    fontFamily: 'SpaceGrotesk_700Bold',
+    fontSize: 18,
+    fontWeight: '700' as const,
+    lineHeight: 24,
+    letterSpacing: -0.24,
   },
 
   // Body - Inter
@@ -132,6 +162,14 @@ export const Typography = {
     fontWeight: '600' as const,
     lineHeight: 14,
     letterSpacing: 0.88,
+    textTransform: 'uppercase' as const,
+  },
+  labelMd: {
+    fontFamily: 'JetBrainsMono_600SemiBold',
+    fontSize: 12,
+    fontWeight: '600' as const,
+    lineHeight: 16,
+    letterSpacing: 0.96,
     textTransform: 'uppercase' as const,
   },
 } as const;

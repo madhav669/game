@@ -27,3 +27,5 @@ node_modules/
 # Misc
 *.env.local
 google-services.json
+GoogleService-Info.plist
+neon-bastion/screenshot_*.png

@@ -2,9 +2,9 @@ import React, { useEffect } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView, SafeAreaView } from 'react-native';
 import { Canvas, Path, Skia } from '@shopify/react-native-skia';
 import { useSharedValue, useAnimatedStyle, withTiming } from 'react-native-reanimated';
-import { Colors, Spacing, BorderRadius, Typography } from '../../constants/theme';
-import { useMetaStore } from '../../store/useMetaStore';
-import { getUpgradeCost, getResearchTime, formatCountdown, formatDuration } from '../../services/TimeService';
+import { Colors, Spacing, BorderRadius, Typography } from '../constants/theme';
+import { useMetaStore } from '../store/useMetaStore';
+import { getUpgradeCost, getResearchTime, formatCountdown, formatDuration } from '../services/TimeService';
 import { NeonCard } from '../components/atoms/NeonCard';
 import { NeonButton } from '../components/atoms/NeonButton';
 import { ProgressBar } from '../components/atoms/ProgressBar';
@@ -278,7 +278,7 @@ export const LabScreen = React.memo(function LabScreen({ testID }: { testID?: st
       </View>
 
       {activeResearch && (
-        <NeonCard style={styles.activeResearchCard} variant="primary">
+        <NeonCard style={styles.activeResearchCard} variant="elevated">
           <View style={styles.activeResearchHeader}>
             <Text style={styles.activeResearchLabel}>RESEARCH IN PROGRESS</Text>
             <Text style={styles.activeResearchTimer}>{formatCountdown(activeResearch.unlocksAt - Date.now())}</Text>
@@ -294,13 +294,13 @@ export const LabScreen = React.memo(function LabScreen({ testID }: { testID?: st
           <ProgressBar
             progress={researchProgress.value}
             height={8}
-            trackColor={Colors.bg}
-            fillColor={Colors.primary}
+            backgroundColor={Colors.bg}
+            color={Colors.primary}
             showGlow
           />
           <View style={styles.skipButtonRow}>
             <NeonButton
-              variant="outline"
+              variant="ghost"
               size="sm"
               onPress={() => {}}
               testID="lab-skip-research"
@@ -328,7 +328,7 @@ export const LabScreen = React.memo(function LabScreen({ testID }: { testID?: st
             <NeonCard
               key={def.key}
               style={styles.upgradeCard}
-              variant={isResearching ? 'primary' : 'default'}
+              variant={isResearching ? 'glow' : 'default'}
               testID={`lab-upgrade-${def.key}`}
             >
               <View style={styles.upgradeHeader}>

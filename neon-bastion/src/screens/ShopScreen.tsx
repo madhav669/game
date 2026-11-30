@@ -2,12 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView, SafeAreaView, Modal } from 'react-native';
 import { Canvas, Path, Skia } from '@shopify/react-native-skia';
 import { useSharedValue, useAnimatedStyle, withTiming, withSpring } from 'react-native-reanimated';
-import { useMetaStore } from '../../store/useMetaStore';
-import { Colors, Spacing, BorderRadius, Typography } from '../../constants/theme';
-import { AdUnits, getAdUnit } from '../../constants/adUnits';
-import { showRewardedAd } from '../../services/AdService';
-import { logEvent } from '../../services/AnalyticsService';
-import { ReviveModal } from '../../components/molecules/ReviveModal';
+import { useMetaStore } from '../store/useMetaStore';
+import { Colors, Spacing, BorderRadius, Typography } from '../constants/theme';
+import { AdUnits, getAdUnit } from '../constants/adUnits';
+import { showRewardedAd } from '../services/AdService';
+import { logEvent } from '../services/AnalyticsService';
+import { ReviveModal } from '../components/molecules/ReviveModal';
 
 type ShopItem = {
   key: string;
@@ -139,7 +139,7 @@ export const ShopScreen = React.memo(function ShopScreen({ testID }: { testID?: 
         item: item.key,
         title: item.title,
         price: item.price,
-        success: true,
+        success: true as any,
       });
       item.onPurchase();
     });
@@ -151,7 +151,7 @@ export const ShopScreen = React.memo(function ShopScreen({ testID }: { testID?: 
         item: item.key,
         title: item.title,
         price: item.price,
-        success: false,
+        success: false as any,
         reason: 'no_ad_available',
       });
       item.onPurchase();

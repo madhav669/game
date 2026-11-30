@@ -304,7 +304,7 @@ export const useMetaStore = create<MetaState & MetaActions>()(
     }),
     {
       name: 'neon_bastion_meta_v1',
-      storage: createJSONStorage(() => storage),
+      storage,
       partialize: (state) => ({
         shards: state.shards,
         gems: state.gems,
