@@ -29,6 +29,15 @@ import {
 } from './types';
 import { Colors } from '../constants/theme';
 
+type CoreSkin = 'cyan' | 'crimson' | 'gold' | 'void';
+
+const CORE_SKINS: Record<CoreSkin, { primary: string; container: string }> = {
+  cyan: { primary: Colors.primary, container: Colors.primaryContainer },
+  crimson: { primary: '#FF2A6D', container: '#65002E' },
+  gold: { primary: '#FFB800', container: '#5C3D00' },
+  void: { primary: '#9D4EDD', container: '#3B1361' },
+};
+
 interface RendererProps {
   enemies: readonly EnemyEntity[];
   bullets: readonly BulletEntity[];
@@ -48,6 +57,7 @@ interface RendererProps {
   orbitalBlades?: readonly { x: number; y: number; angle: number }[];
   slowAuraRadius?: number;
   laserState?: { active: boolean; angle: number };
+  coreSkin?: CoreSkin;
   testID?: string;
 }
 
@@ -725,16 +735,18 @@ function drawCore(
   barrelPath: SkPath,
   overdriveActive: boolean,
   _overdriveCooldown: number,
-  turretAngle: number
+  turretAngle: number,
+  coreSkin: CoreSkin
 ): void {
   const now = Date.now();
+  const skinColors = CORE_SKINS[coreSkin];
   const accentColor = getCachedColor(
     paints.colorCache,
-    overdriveActive ? Colors.tertiary : Colors.primary
+    overdriveActive ? Colors.tertiary : skinColors.primary
   );
   const innerColor = getCachedColor(
     paints.colorCache,
-    overdriveActive ? Colors.tertiaryContainer : Colors.primaryContainer
+    overdriveActive ? Colors.tertiaryContainer : skinColors.container
   );
 
   canvas.save();
@@ -750,10 +762,13 @@ function drawCore(
   const shieldRatio =
     core.maxShieldHp > 0 ? Math.max(0, Math.min(1, core.shieldHp / core.maxShieldHp)) : 0;
   if (core.shieldHp > 0 && shieldRatio > 0) {
+    paints.coreShieldGlow.setColor(accentColor);
     paints.coreShieldGlow.setAlphaf(0.3 * shieldRatio);
     canvas.drawCircle(0, 0, core.radius + 8, paints.coreShieldGlow);
 
     const r = core.radius + 6;
+    paints.coreShieldArc.setColor(accentColor);
+    paints.coreShieldArc.setAlphaf(0.9);
     canvas.drawArc(Skia.XYWHRect(-r, -r, r * 2, r * 2), -90, 360 * shieldRatio, false, paints.coreShieldArc);
   }
 
@@ -828,6 +843,7 @@ export const Renderer = React.memo(function Renderer({
   orbitalBlades,
   slowAuraRadius = 0,
   laserState,
+  coreSkin = 'cyan',
   testID = 'game-renderer',
 }: RendererProps) {
   const safeWidth = Math.max(1, width);
@@ -935,7 +951,8 @@ export const Renderer = React.memo(function Renderer({
             barrelPath,
             overdriveActive,
             overdriveCooldown,
-            turretAngle
+            turretAngle,
+            coreSkin
           );
           drawFloatingTexts(canvas, floatingTexts, paints, fonts);
 
@@ -962,6 +979,7 @@ export const Renderer = React.memo(function Renderer({
       orbitalBlades,
       slowAuraRadius,
       laserState,
+      coreSkin,
       paints,
       shapes,
       fonts,

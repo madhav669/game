@@ -19,6 +19,7 @@ import { PauseMenu } from '../components/organisms/PauseMenu';
 import { GameOverScreen } from '../components/organisms/GameOverScreen';
 import { ReviveModal } from '../components/molecules/ReviveModal';
 import { DailyHubModal } from '../components/organisms/DailyHubModal';
+import { SettingsModal } from '../components/organisms/SettingsModal';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 
@@ -576,6 +577,8 @@ export const BattleScreen = React.memo(function BattleScreen({
   showDailyHubRef.current = showDailyHub;
   const [showReviveModal, setShowReviveModal] = useState(false);
   const [reviveUsed, setReviveUsed] = useState(false);
+  const [doubledRunShards, setDoubledRunShards] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [rerollsRemaining, setRerollsRemaining] = useState(2);
   const [isFirstMount, setIsFirstMount] = useState(true);
 
@@ -583,6 +586,8 @@ export const BattleScreen = React.memo(function BattleScreen({
   const totalShards = useMetaStore((s) => s.shards);
   const highestWave = useMetaStore((s) => s.highestWave);
   const selectedTier = useMetaStore((s) => s.selectedTier);
+  const selectedSkin = useMetaStore((s) => s.selectedSkin);
+  const fpsMode = useMetaStore((s) => s.settings.fpsMode);
   const upgrades = useMetaStore((s) => s.upgrades);
   const equippedModules = useMetaStore((s) => s.equippedModules);
   const modulesInventory = useMetaStore((s) => s.modulesInventory);
@@ -713,6 +718,7 @@ export const BattleScreen = React.memo(function BattleScreen({
     prevWaveRef.current = 1;
     gameOverNotifiedRef.current = false;
     setReviveUsed(false);
+    setDoubledRunShards(false);
     setRerollsRemaining(2);
     setShowReviveModal(false);
 
@@ -743,6 +749,7 @@ export const BattleScreen = React.memo(function BattleScreen({
       prevWaveRef.current = 1;
       gameOverNotifiedRef.current = false;
       setReviveUsed(false);
+      setDoubledRunShards(false);
       setRerollsRemaining(2);
       pausedByHubRef.current = false;
       gameLoop.setTier(latestTier);
@@ -769,6 +776,7 @@ export const BattleScreen = React.memo(function BattleScreen({
   }, [gameLoop, syncMetaBonuses]);
 
   const handleRestartWave = useCallback(() => {
+    setDoubledRunShards(false);
     gameLoop.restartCurrentWave();
     setRenderTick((t) => (t + 1) & 0x7fffffff);
   }, [gameLoop]);
@@ -802,6 +810,12 @@ export const BattleScreen = React.memo(function BattleScreen({
   useEffect(() => {
     syncMetaBonuses();
   }, [upgrades, equippedModules, modulesInventory, coin2x, selectedTier, syncMetaBonuses]);
+
+  // Sync fpsMode setting changes if GameLoop supports dynamic updates
+  useEffect(() => {
+    const loopWithFps = gameLoop as GameLoop & { setFpsMode?: (mode: 'adaptive' | '60fps') => void };
+    loopWithFps.setFpsMode?.(fpsMode);
+  }, [gameLoop, fpsMode]);
 
   // Game loop
   useEffect(() => {
@@ -842,6 +856,14 @@ export const BattleScreen = React.memo(function BattleScreen({
   const state = gameLoop.getState();
   const currentWave = gameLoop.getCurrentWave();
   const shardsThisRun = gameLoop.getShardsThisRun();
+
+  const handleDoubleRunShards = useCallback(() => {
+    if (doubledRunShards || shardsThisRun <= 0) return;
+    showRewardedAd(() => {
+      addShards(shardsThisRun);
+      setDoubledRunShards(true);
+    });
+  }, [doubledRunShards, shardsThisRun, addShards]);
 
   // Persist newly earned shards incrementally without double-counting
   useEffect(() => {
@@ -945,6 +967,7 @@ export const BattleScreen = React.memo(function BattleScreen({
           orbitalBlades={orbitalBlades}
           slowAuraRadius={slowAuraRadius}
           laserState={laserState}
+          coreSkin={selectedSkin}
           testID="game-renderer"
         />
 
@@ -1031,6 +1054,7 @@ export const BattleScreen = React.memo(function BattleScreen({
         onResume={handleResume}
         onRestart={handleRestartWave}
         onQuit={resetRunAndGoToHub}
+        onSettings={() => setShowSettings(true)}
         wave={currentWave}
         shards={shardsThisRun}
         testID="pause-menu"
@@ -1059,6 +1083,9 @@ export const BattleScreen = React.memo(function BattleScreen({
         reviveAvailable={!reviveUsed}
         onRevive={() => setShowReviveModal(true)}
         onHub={resetRunAndGoToHub}
+        damageBreakdown={gameLoop.getDamageBreakdown()}
+        doubledShards={doubledRunShards}
+        onDoubleShards={handleDoubleRunShards}
         testID="game-over-screen"
       />
 
@@ -1099,6 +1126,13 @@ export const BattleScreen = React.memo(function BattleScreen({
         visible={showDailyHub}
         onClose={handleCloseDailyHub}
         testID="daily-hub-modal"
+      />
+
+      {/* Settings Modal */}
+      <SettingsModal
+        visible={showSettings}
+        onClose={() => setShowSettings(false)}
+        testID="settings-modal"
       />
     </View>
   );
@@ -1224,7 +1258,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: Spacing.sm,
     right: Spacing.sm,
-    bottom: 96,
+    top: 136 + (Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) : 0),
     zIndex: ZIndex.hudOverlay + 1,
     alignItems: 'center',
   },

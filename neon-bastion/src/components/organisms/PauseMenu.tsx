@@ -15,6 +15,7 @@ interface PauseMenuProps {
   onResume: () => void;
   onRestart: () => void;
   onQuit: () => void;
+  onSettings?: () => void;
   wave: number;
   shards: number;
   testID?: string;
@@ -25,6 +26,7 @@ export const PauseMenu = React.memo(function PauseMenu({
   onResume,
   onRestart,
   onQuit,
+  onSettings,
   wave,
   shards,
   testID = 'pause-menu',
@@ -80,6 +82,19 @@ export const PauseMenu = React.memo(function PauseMenu({
               testID="pause-restart"
               accessibilityLabel="Restart current wave"
             />
+
+            {onSettings && (
+              <NeonButton
+                title="⚙ SETTINGS"
+                onPress={onSettings}
+                variant="ghost"
+                size="md"
+                fullWidth={true}
+                style={styles.settingsButton}
+                testID="pause-settings"
+                accessibilityLabel="Open settings"
+              />
+            )}
 
             <NeonButton
               title="QUIT TO HUB"
@@ -154,6 +169,10 @@ const styles = StyleSheet.create({
   },
   buttonGroup: {
     gap: Spacing.md,
+  },
+  settingsButton: {
+    borderColor: Colors.borderNeon,
+    backgroundColor: 'rgba(0, 240, 255, 0.06)',
   },
   hint: {
     color: Colors.onSurfaceVariant,
