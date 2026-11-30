@@ -1,175 +1,29 @@
 import React from 'react';
-import { View, TouchableOpacity, StyleSheet, Text } from 'react-native';
-import { Canvas, Path, Skia, Paint } from '@shopify/react-native-skia';
-import { useSharedValue, useAnimatedStyle, withTiming, withSpring } from 'react-native-reanimated';
-import { Colors, Spacing, BorderRadius, Typography } from '../../constants/theme';
-import { useMetaStore } from '../../store/useMetaStore';
+import { View, TouchableOpacity, StyleSheet, Text, Image } from 'react-native';
+import { useMetaStore } from '../store/useMetaStore';
 
 type TabKey = 'battle' | 'lab' | 'vault' | 'shop';
 
-const TAB_ICONS: Record<TabKey, (color: string) => React.ReactNode> = {
-  battle: (color) => (
-    <Canvas style={{ width: 24, height: 24 }}>
-      <Path
-        path={(() => {
-          const builder = Skia.PathBuilder.Make();
-          builder.moveTo(12, 4);
-          builder.lineTo(20, 16);
-          builder.lineTo(4, 16);
-          builder.close();
-          return builder.detach();
-        })()}
-        color={color}
-        style="stroke"
-        strokeWidth={2}
-      />
-      <Path
-        path={(() => {
-          const builder = Skia.PathBuilder.Make();
-          builder.moveTo(12, 10);
-          builder.lineTo(12, 20);
-          return builder.detach();
-        })()}
-        color={color}
-        style="stroke"
-        strokeWidth={2}
-      />
-    </Canvas>
+const TAB_ICONS: Record<TabKey, React.ReactNode> = {
+  battle: (
+    <View style={{ width: 24, height: 24, backgroundColor: '#00F0FF', alignItems: 'center', justifyContent: 'center' }}>
+      <Text style={{ color: '#00363A', fontSize: 12, fontWeight: 'bold' }}>B</Text>
+    </View>
   ),
-  lab: (color) => (
-    <Canvas style={{ width: 24, height: 24 }}>
-      <Path
-        path={(() => {
-          const builder = Skia.PathBuilder.Make();
-          builder.moveTo(4, 6);
-builder.lineTo(24, 6);
-builder.lineTo(24, 22);
-builder.lineTo(4, 22);
-builder.close();
-          return builder.detach();
-        })()}
-        color={color}
-        style="stroke"
-        strokeWidth={2}
-      />
-      <Path
-        path={(() => {
-          const builder = Skia.PathBuilder.Make();
-          builder.moveTo(12, 12);
-          builder.lineTo(12, 18);
-          return builder.detach();
-        })()}
-        color={color}
-        style="stroke"
-        strokeWidth={2}
-      />
-      <Path
-        path={(() => {
-          const builder = Skia.PathBuilder.Make();
-          builder.moveTo(8, 15);
-          builder.lineTo(16, 15);
-          return builder.detach();
-        })()}
-        color={color}
-        style="stroke"
-        strokeWidth={2}
-      />
-    </Canvas>
+  lab: (
+    <View style={{ width: 24, height: 24, backgroundColor: '#FF007F', alignItems: 'center', justifyContent: 'center' }}>
+      <Text style={{ color: '#65002E', fontSize: 12, fontWeight: 'bold' }}>L</Text>
+    </View>
   ),
-  vault: (color) => (
-    <Canvas style={{ width: 24, height: 24 }}>
-      <Path
-        path={(() => {
-          const builder = Skia.PathBuilder.Make();
-          builder.moveTo(12, 4);
-          builder.lineTo(20, 8);
-          builder.lineTo(20, 16);
-          builder.lineTo(12, 20);
-          builder.lineTo(4, 16);
-          builder.lineTo(4, 8);
-          builder.close();
-          return builder.detach();
-        })()}
-        color={color}
-        style="stroke"
-        strokeWidth={2}
-      />
-      <Path
-        path={(() => {
-          const builder = Skia.PathBuilder.Make();
-          builder.moveTo(12, 8);
-          builder.lineTo(12, 14);
-          return builder.detach();
-        })()}
-        color={color}
-        style="stroke"
-        strokeWidth={2}
-      />
-      <Path
-        path={(() => {
-          const builder = Skia.PathBuilder.Make();
-          builder.moveTo(8, 11);
-          builder.lineTo(16, 11);
-          return builder.detach();
-        })()}
-        color={color}
-        style="stroke"
-        strokeWidth={2}
-      />
-    </Canvas>
+  vault: (
+    <View style={{ width: 24, height: 24, backgroundColor: '#FFB800', alignItems: 'center', justifyContent: 'center' }}>
+      <Text style={{ color: '#412D00', fontSize: 12, fontWeight: 'bold' }}>V</Text>
+    </View>
   ),
-  shop: (color) => (
-    <Canvas style={{ width: 24, height: 24 }}>
-      <Path
-        path={(() => {
-          const builder = Skia.PathBuilder.Make();
-          builder.moveTo(12, 4);
-          builder.lineTo(20, 8);
-          builder.lineTo(20, 16);
-          builder.lineTo(12, 20);
-          builder.lineTo(4, 16);
-          builder.lineTo(4, 8);
-          builder.close();
-          return builder.detach();
-        })()}
-        color={color}
-        style="stroke"
-        strokeWidth={2}
-      />
-      <Path
-        path={(() => {
-          const builder = Skia.PathBuilder.Make();
-          builder.moveTo(8, 10);
-          builder.lineTo(16, 10);
-          return builder.detach();
-        })()}
-        color={color}
-        style="stroke"
-        strokeWidth={2}
-      />
-      <Path
-        path={(() => {
-          const builder = Skia.PathBuilder.Make();
-          builder.moveTo(8, 14);
-          builder.lineTo(16, 14);
-          return builder.detach();
-        })()}
-        color={color}
-        style="stroke"
-        strokeWidth={2}
-      />
-      <Path
-        path={(() => {
-          const builder = Skia.PathBuilder.Make();
-          builder.moveTo(12, 10);
-          builder.lineTo(12, 14);
-          return builder.detach();
-        })()}
-        color={color}
-        style="stroke"
-        strokeWidth={2}
-      />
-    </Canvas>
+  shop: (
+    <View style={{ width: 24, height: 24, backgroundColor: '#00E676', alignItems: 'center', justifyContent: 'center' }}>
+      <Text style={{ color: '#690005', fontSize: 12, fontWeight: 'bold' }}>S</Text>
+    </View>
   ),
 };
 
@@ -193,72 +47,24 @@ export const BottomNav = React.memo(function BottomNav({
   onTabChange,
   testID,
 }: BottomNavProps) {
-  const indicatorX = useSharedValue(0);
-  const tabWidth = useSharedValue(0);
-
   const { shards, gems } = useMetaStore();
 
   const activeIndex = TABS.indexOf(activeTab);
-
-  React.useEffect(() => {
-    const width = 320 / 4;
-    tabWidth.value = width;
-    indicatorX.value = activeIndex * width;
-  }, [activeIndex]);
-
-  const tabAnimatedStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: withSpring(indicatorX.value, { damping: 20, stiffness: 300 }) }],
-  }));
 
   return (
     <View style={styles.container} testID={testID}>
       <View style={styles.currencyRow}>
         <View style={styles.currencyItem}>
-          <Canvas style={{ width: 16, height: 16 }}>
-            <Path
-              path={(() => {
-                const builder = Skia.PathBuilder.Make();
-                builder.moveTo(8, 2);
-                builder.lineTo(14, 8);
-                builder.lineTo(8, 14);
-                builder.lineTo(2, 8);
-                builder.close();
-                return builder.detach();
-              })()}
-              color={Colors.shard}
-              style="fill"
-            />
-          </Canvas>
-          <Text style={[styles.currencyText, { fontVariant: ['tabular-nums'] }]}>{shards.toLocaleString()}</Text>
+          <View style={{ width: 16, height: 16, backgroundColor: '#FFB800' }} />
+          <Text style={styles.currencyText}>{shards.toLocaleString()}</Text>
         </View>
         <View style={styles.currencyItem}>
-          <Canvas style={{ width: 16, height: 16 }}>
-            <Path
-              path={(() => {
-                const builder = Skia.PathBuilder.Make();
-                builder.moveTo(12, 2);
-                builder.lineTo(22, 10);
-                builder.lineTo(12, 18);
-                builder.lineTo(2, 10);
-                builder.close();
-                return builder.detach();
-              })()}
-              color={Colors.gem}
-              style="fill"
-            />
-          </Canvas>
-          <Text style={[styles.currencyText, { fontVariant: ['tabular-nums'] }]}>{gems}</Text>
+          <View style={{ width: 16, height: 16, backgroundColor: '#00F0FF' }} />
+          <Text style={styles.currencyText}>{gems}</Text>
         </View>
       </View>
 
       <View style={styles.tabBar}>
-        <View
-          style={[
-            styles.indicator,
-            { width: tabWidth.value },
-          ]}
-        />
-
         {TABS.map((tab, index) => (
           <TouchableOpacity
             key={tab}
@@ -269,22 +75,8 @@ export const BottomNav = React.memo(function BottomNav({
             accessibilityRole="tab"
             accessibilityState={{ selected: activeTab === tab }}
           >
-            <View
-              style={[
-                styles.tabIcon,
-                { opacity: activeTab === tab ? 1 : 0.6 },
-              ]}
-            >
-              {TAB_ICONS[tab](activeTab === tab ? Colors.primary : Colors.textMuted)}
-            </View>
-            <Text
-              style={[
-                styles.tabLabel,
-                { color: activeTab === tab ? Colors.primary : Colors.textMuted },
-              ]}
-            >
-              {TAB_LABELS[tab]}
-            </Text>
+            <View style={styles.tabIcon} />
+            <Text style={styles.tabLabel}>{TAB_LABELS[tab]}</Text>
           </TouchableOpacity>
         ))}
       </View>
@@ -294,46 +86,45 @@ export const BottomNav = React.memo(function BottomNav({
 
 const styles = StyleSheet.create({
   container: {
-    backgroundColor: Colors.surface,
-    borderTopWidth: 1,
-    borderTopColor: Colors.border,
-    paddingBottom: Spacing.xl,
-    paddingTop: Spacing.md,
-    paddingHorizontal: Spacing.lg,
+    flex: 1,
+    backgroundColor: '#141923',
   },
   currencyRow: {
     flexDirection: 'row',
     justifyContent: 'space-around',
-    marginBottom: Spacing.md,
-    paddingHorizontal: Spacing.md,
+    marginBottom: 12,
+    paddingHorizontal: 16,
   },
   currencyItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.xs,
+    gap: 4,
   },
   currencyText: {
-    ...Typography.hudCounterMd,
-    color: Colors.text,
+    color: '#E1E2EB',
+    fontSize: 14,
+    fontWeight: 'bold',
   },
   tabBar: {
     flexDirection: 'row',
     position: 'relative',
     height: 56,
+    backgroundColor: '#000000AA',
   },
   indicator: {
     position: 'absolute',
     bottom: 0,
     height: 3,
-    backgroundColor: Colors.primary,
-    borderTopLeftRadius: BorderRadius.full,
-    borderTopRightRadius: BorderRadius.full,
+    backgroundColor: '#00F0FF',
+    width: 80,
+    borderTopLeftRadius: 9999,
+    borderTopRightRadius: 9999,
   },
   tab: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: Spacing.xs,
+    gap: 2,
     zIndex: 1,
   },
   tabIcon: {
@@ -341,7 +132,8 @@ const styles = StyleSheet.create({
     height: 24,
   },
   tabLabel: {
-    ...Typography.labelSm,
+    fontSize: 11,
     textTransform: 'uppercase',
+    color: '#849495',
   },
 });
