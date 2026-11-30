@@ -18,8 +18,13 @@ import {
   GameConfig,
   DEFAULT_GAME_CONFIG,
   CollisionLayer,
+  FloatingText,
+  LightningArc,
+  InRunUpgradeKey,
+  WeaponEvolutionId,
 } from './types';
 import { WaveManager, WaveState } from './WaveManager';
+import { playHaptic, playAudio } from '../services/AudioHapticsService';
 
 export type GameState = 'idle' | 'playing' | 'paused' | 'waveTransition' | 'gameOver' | 'buffSelect';
 
@@ -51,6 +56,8 @@ export class GameLoop {
   private lastTimestamp = 0;
   private accumulator = 0;
   private fixedDt = TARGET_DT_60FPS;
+  private simTime = 0;
+  private gameSpeed: 1 | 1.5 | 2 | 3 = 1;
 
   // State
   private state: GameState = 'idle';
@@ -61,6 +68,7 @@ export class GameLoop {
   private currentWave = 0;
   private shardsThisRun = 0;
   private totalShardsEarned = 0;
+  private energyThisRun = 0;
   private turretAngle = -Math.PI / 2; // Point up initially
   private isFiring = false;
   private autoFire = true;
@@ -73,6 +81,18 @@ export class GameLoop {
   private metaDamageMult = 1;
   private metaFireRateMult = 1;
   private coreHealthMult = 1;
+
+  // In-run upgrades
+  private inRunUpgrades: Record<InRunUpgradeKey, number> = {
+    damage: 0,
+    fireRate: 0,
+    crit: 0,
+    shield: 0,
+  };
+
+  // Crit system
+  private critChance = 0.08;
+  private critMult = 2.0;
 
   // Run buff & boost modifiers
   private buffDamageMult = 1;
@@ -91,10 +111,37 @@ export class GameLoop {
   private enemySpeedMult = 1;
   private empRadiusMult = 1;
   private empCooldownMult = 1;
+  private buffStacks: Record<string, number> = {};
+  private evolutions: Set<WeaponEvolutionId> = new Set();
+  private lastEvolutionUnlocked: WeaponEvolutionId | null = null;
+  private lastEvolutionTimer = 0;
+
+  // Orbital blades
+  private orbitalAngle = 0;
+  private orbitalHitCooldowns: Map<number, number> = new Map();
 
   // Overdrive
-  private overdriveCooldown = 180; // 3 minutes in seconds
-  private overdriveDuration = 60;  // 60 seconds
+  private overdriveCooldown = 30;
+  private overdriveDuration = 10;
+
+  // EMP Nova tactical skill & revive EMP
+  private empSkillCooldown = 25;
+  private empCooldownEnd = 0;
+  private empActive = false;
+  private empRadius = 0;
+  private empMaxRadius = 0;
+  private empDuration = 0;
+  private empTotalDuration = 1.5;
+  private empIsRevive = false;
+
+  // Orbital Laser tactical skill
+  private laserCooldown = 35;
+  private laserDuration = 3.5;
+  private laserActive = false;
+  private laserEndTime = 0;
+  private laserCooldownEnd = 0;
+  private laserAngle = -Math.PI / 2;
+  private laserTickTimer = 0;
 
   // Screen shake
   private screenShakeIntensity = 0;
@@ -104,11 +151,16 @@ export class GameLoop {
   private waveTransitionTimer = 0;
   private waveTransitionDuration = 3; // seconds
 
-  // EMP (from revive)
-  private empActive = false;
-  private empRadius = 0;
-  private empMaxRadius = 0;
-  private empDuration = 0;
+  // Combat juice visuals & stats
+  private floatingTexts: FloatingText[] = [];
+  private lightningArcs: LightningArc[] = [];
+  private damageBySource = {
+    turret: 0,
+    lightning: 0,
+    explosive: 0,
+    orbital: 0,
+    skill: 0,
+  };
 
   // Input (from Reanimated shared values)
   private aimAngle: number | null = null;
@@ -138,16 +190,26 @@ export class GameLoop {
     this.adShardMultiplier = Math.max(0, mult);
   }
 
+  setGameSpeed(speed: 1 | 1.5 | 2 | 3): void {
+    this.gameSpeed = speed;
+  }
+
+  getGameSpeed(): 1 | 1.5 | 2 | 3 {
+    return this.gameSpeed;
+  }
+
+  cycleGameSpeed(): 1 | 1.5 | 2 | 3 {
+    this.gameSpeed = this.gameSpeed === 1 ? 1.5 : this.gameSpeed === 1.5 ? 2 : 1;
+    return this.gameSpeed;
+  }
+
   restartRun(): void {
     this.clearAllEntities();
-    this.resetRunModifiers();
+    this.resetCombatState(true);
     this.currentWave = 1;
     this.shardsThisRun = 0;
     this.fireCooldown = 0;
     this.waveTransitionTimer = 0;
-    this.empActive = false;
-    this.empRadius = 0;
-    this.empDuration = 0;
     this.resetCore();
     this.waveManager.startWave(1);
     this.state = 'playing';
@@ -160,13 +222,11 @@ export class GameLoop {
 
   restartCurrentWave(): void {
     this.clearAllEntities();
+    this.resetCombatState(false);
     this.core.hp = this.core.maxHp;
     this.core.shieldHp = this.core.maxShieldHp;
     this.fireCooldown = 0;
     this.waveTransitionTimer = 0;
-    this.empActive = false;
-    this.empRadius = 0;
-    this.empDuration = 0;
     const wave = Math.max(1, this.currentWave);
     this.currentWave = wave;
     this.waveManager.startWave(wave);
@@ -175,6 +235,7 @@ export class GameLoop {
     this.lastTimestamp = performance.now();
     this.callbacks.onCoreDamaged(this.core.hp, this.core.maxHp);
     this.callbacks.onCoreShieldChanged(this.core.shieldHp, this.core.maxShieldHp);
+    this.callbacks.onOverdriveStateChanged(false, 0);
   }
 
   /**
@@ -230,11 +291,13 @@ export class GameLoop {
 
     // Handle fpsMode
     const effectiveDt = this.config.fpsMode === '60fps' ? TARGET_DT_60FPS : clampedDt;
+    const isSimState = this.state === 'playing' || this.state === 'waveTransition';
+    const simDt = isSimState ? effectiveDt * this.gameSpeed : effectiveDt;
 
     // Accumulate for fixed-step physics if needed
-    this.accumulator += effectiveDt;
+    this.accumulator += simDt;
 
-    // Update screen shake
+    // Update screen shake (real-time)
     if (this.screenShakeTime > 0) {
       this.screenShakeTime -= effectiveDt;
       if (this.screenShakeTime <= 0) {
@@ -242,23 +305,34 @@ export class GameLoop {
       }
     }
 
-    // Update EMP
+    // Update evolution unlock banner timeout (real-time)
+    if (this.lastEvolutionTimer > 0) {
+      this.lastEvolutionTimer -= effectiveDt;
+      if (this.lastEvolutionTimer <= 0) {
+        this.lastEvolutionTimer = 0;
+        this.lastEvolutionUnlocked = null;
+      }
+    }
+
+    // Update EMP ring
     if (this.empActive) {
-      this.empDuration -= effectiveDt;
-      this.empRadius = this.empMaxRadius * (1 - this.empDuration / 1.5); // Expand over 1.5s
+      this.empDuration -= simDt;
+      const total = this.empTotalDuration || 1.5;
+      this.empRadius = this.empMaxRadius * Math.min(1, Math.max(0, 1 - this.empDuration / total));
       if (this.empDuration <= 0) {
         this.empActive = false;
         this.empRadius = 0;
+        this.empIsRevive = false;
       }
     }
 
     // State machine
     switch (this.state) {
       case 'playing':
-        this.updatePlaying(effectiveDt);
+        this.updatePlaying(simDt);
         break;
       case 'waveTransition':
-        this.updateWaveTransition(effectiveDt);
+        this.updateWaveTransition(simDt);
         break;
       case 'buffSelect':
         // Waiting for buff selection - handled externally
@@ -270,6 +344,8 @@ export class GameLoop {
   }
 
   private updatePlaying(dt: number): void {
+    this.simTime += dt;
+
     // Update wave manager
     const waveState = this.waveManager.update(dt, this.currentWave);
 
@@ -286,6 +362,9 @@ export class GameLoop {
     this.updateParticles(dt);
     this.updateCore(dt);
     this.updateBosses(dt);
+    this.updateOrbitals(dt);
+    this.updateLaser(dt);
+    this.updateCombatVisuals(dt);
 
     // Collision detection
     this.resolveCollisions();
@@ -302,6 +381,10 @@ export class GameLoop {
   }
 
   private updateWaveTransition(dt: number): void {
+    this.simTime += dt;
+    this.updateParticles(dt);
+    this.updateShards(dt);
+    this.updateCombatVisuals(dt);
     this.waveTransitionTimer -= dt;
     if (this.waveTransitionTimer <= 0) {
       const clearedWave = this.currentWave;
@@ -420,6 +503,8 @@ export class GameLoop {
   }
 
   private applyBuffEffect(kind: BuffKind, customValue?: number): void {
+    this.buffStacks[kind] = (this.buffStacks[kind] ?? 0) + 1;
+
     switch (kind) {
       case 'fireRate':
         this.buffFireRateMult *= customValue !== undefined ? 1 + customValue : 1.25;
@@ -469,7 +554,7 @@ export class GameLoop {
         this.overdriveDuration += customValue ?? 3;
         break;
       case 'overdriveCooldown':
-        this.overdriveCooldown = Math.max(15, this.overdriveCooldown * (customValue !== undefined ? 1 - customValue : 0.7));
+        this.overdriveCooldown = Math.max(10, this.overdriveCooldown * (customValue !== undefined ? 1 - customValue : 0.7));
         break;
       case 'empRadius':
         this.empRadiusMult *= customValue !== undefined ? 1 + customValue : 1.5;
@@ -487,24 +572,116 @@ export class GameLoop {
         this.chainLightning = true;
         break;
       case 'timeDilation':
-        this.enemySpeedMult *= 0.8;
+        // Slows enemies within 200px aura around Core (25% + 10% per extra stack, capped at 45%)
         break;
+    }
+
+    this.checkWeaponEvolutions();
+  }
+
+  private checkWeaponEvolutions(): void {
+    const pairs: { id: WeaponEvolutionId; req: [BuffKind, BuffKind] }[] = [
+      { id: 'teslaStorm', req: ['chainLightning', 'fireRate'] },
+      { id: 'clusterBarrage', req: ['spreadShot', 'explosiveRounds'] },
+      { id: 'railgunLance', req: ['bulletDamage', 'bulletPierce'] },
+      { id: 'solarOrbitals', req: ['shieldCapacity', 'coreHP'] },
+      { id: 'aegisBastion', req: ['coreRegen', 'shieldRegen'] },
+    ];
+
+    for (let i = 0; i < pairs.length; i++) {
+      const { id, req } = pairs[i];
+      if (
+        !this.evolutions.has(id) &&
+        (this.buffStacks[req[0]] ?? 0) > 0 &&
+        (this.buffStacks[req[1]] ?? 0) > 0
+      ) {
+        this.evolutions.add(id);
+        this.lastEvolutionUnlocked = id;
+        this.lastEvolutionTimer = 3.0;
+        playHaptic('notification');
+        playAudio('powerup');
+      }
     }
   }
 
-  // === Overdrive ===
+  // === Tactical Skills ===
 
   activateOverdrive(): boolean {
-    const now = Date.now() / 1000;
-    if (this.core.overdriveCooldownEnd > now) return false;
+    if (this.core.overdriveCooldownEnd > this.simTime) return false;
 
     this.core.overdriveActive = true;
-    this.core.overdriveEndTime = now + this.overdriveDuration;
-    this.core.overdriveCooldownEnd = now + this.overdriveCooldown;
+    this.core.overdriveEndTime = this.simTime + this.overdriveDuration;
+    this.core.overdriveCooldownEnd = this.simTime + this.overdriveCooldown;
     this.core.shieldHp = this.core.maxShieldHp; // Full shield on activation
 
     this.callbacks.onOverdriveStateChanged(true, this.overdriveCooldown);
     this.callbacks.onCoreShieldChanged(this.core.shieldHp, this.core.maxShieldHp);
+    playHaptic('heavy');
+    playAudio('powerup');
+    return true;
+  }
+
+  activateEMP(): boolean {
+    if (this.state !== 'playing' || this.simTime < this.empCooldownEnd) return false;
+
+    const cooldown = Math.max(5, this.empSkillCooldown * this.empCooldownMult);
+    this.empCooldownEnd = this.simTime + cooldown;
+
+    const maxRadius = 260 * this.empRadiusMult;
+    this.empActive = true;
+    this.empMaxRadius = maxRadius;
+    this.empRadius = 0;
+    this.empTotalDuration = 0.7;
+    this.empDuration = 0.7;
+    this.empIsRevive = false;
+
+    const cx = this.core.position.x;
+    const cy = this.core.position.y;
+    const empDamage = Math.max(1, Math.floor(25 * this.metaDamageMult));
+    const enemies = entityPool.getActiveEnemies();
+
+    for (let i = enemies.length - 1; i >= 0; i--) {
+      const enemy = enemies[i];
+      if (!enemy || !enemy.active) continue;
+
+      const dx = enemy.position.x - cx;
+      const dy = enemy.position.y - cy;
+      const dist = Math.hypot(dx, dy);
+
+      if (dist <= maxRadius) {
+        // Knock back 120px away from Core
+        const nx = dist > 0 ? dx / dist : 0;
+        const ny = dist > 0 ? dy / dist : -1;
+        enemy.position.x += nx * 120;
+        enemy.position.y += ny * 120;
+        enemy.stunTimer = 2.0;
+        enemy.hitFlashTimer = 0.07;
+
+        this.damageBySource.skill += empDamage;
+        this.spawnFloatingText(enemy.position.x, enemy.position.y, `${empDamage}`, '#9D4EDD', false);
+        this.damageEnemy(enemy, empDamage, false);
+      }
+    }
+
+    this.triggerScreenShake(20, 0.45);
+    this.callbacks.onSpawnParticles('emp', cx, cy, 32, '#9D4EDD');
+    playHaptic('heavy');
+    playAudio('explosion');
+    return true;
+  }
+
+  activateLaser(): boolean {
+    if (this.state !== 'playing' || this.laserActive || this.simTime < this.laserCooldownEnd) {
+      return false;
+    }
+
+    this.laserActive = true;
+    this.laserEndTime = this.simTime + this.laserDuration;
+    this.laserCooldownEnd = this.simTime + this.laserCooldown;
+    this.laserAngle = this.turretAngle;
+    this.laserTickTimer = 0;
+    playHaptic('heavy');
+    playAudio('powerup');
     return true;
   }
 
@@ -517,16 +694,19 @@ export class GameLoop {
     this.isRunning = true;
     this.lastTimestamp = performance.now();
 
-    // Trigger EMP
+    // Trigger revive EMP
     this.empActive = true;
     this.empMaxRadius = Math.max(this.config.screenWidth, this.config.screenHeight) * 1.5 * this.empRadiusMult;
     this.empRadius = 0;
+    this.empTotalDuration = 1.5;
     this.empDuration = 1.5;
+    this.empIsRevive = true;
 
     this.callbacks.onCoreDamaged(this.core.hp, this.core.maxHp);
     this.callbacks.onCoreShieldChanged(this.core.shieldHp, this.core.maxShieldHp);
     this.callbacks.onScreenShake(30, 1.0);
     this.callbacks.onSpawnParticles('emp', this.core.position.x, this.core.position.y, 50, '#9D4EDD');
+    playHaptic('heavy');
   }
 
   // === Internal Updates ===
@@ -547,6 +727,57 @@ export class GameLoop {
     }
   }
 
+  private resetCombatState(resetBuffs: boolean): void {
+    this.simTime = 0;
+    this.energyThisRun = 0;
+
+    if (!resetBuffs && this.inRunUpgrades.shield > 0) {
+      this.core.maxShieldHp = Math.max(0, this.core.maxShieldHp - this.inRunUpgrades.shield * 25);
+    }
+    this.inRunUpgrades = { damage: 0, fireRate: 0, crit: 0, shield: 0 };
+    this.critChance = 0.08;
+    this.critMult = 2.0;
+
+    this.evolutions.clear();
+    this.lastEvolutionUnlocked = null;
+    this.lastEvolutionTimer = 0;
+    this.orbitalAngle = 0;
+    this.orbitalHitCooldowns.clear();
+
+    this.empActive = false;
+    this.empRadius = 0;
+    this.empDuration = 0;
+    this.empTotalDuration = 1.5;
+    this.empIsRevive = false;
+    this.empCooldownEnd = 0;
+
+    this.laserActive = false;
+    this.laserEndTime = 0;
+    this.laserCooldownEnd = 0;
+    this.laserAngle = -Math.PI / 2;
+    this.laserTickTimer = 0;
+
+    this.floatingTexts = [];
+    this.lightningArcs = [];
+    this.damageBySource = {
+      turret: 0,
+      lightning: 0,
+      explosive: 0,
+      orbital: 0,
+      skill: 0,
+    };
+
+    this.core.overdriveActive = false;
+    this.core.overdriveEndTime = 0;
+    this.core.overdriveCooldownEnd = 0;
+    this.core.lastHitTime = -9999;
+
+    if (resetBuffs) {
+      this.resetRunModifiers();
+      this.buffStacks = {};
+    }
+  }
+
   private resetRunModifiers(): void {
     this.buffDamageMult = 1;
     this.buffFireRateMult = 1;
@@ -564,8 +795,8 @@ export class GameLoop {
     this.enemySpeedMult = 1;
     this.empRadiusMult = 1;
     this.empCooldownMult = 1;
-    this.overdriveCooldown = 180;
-    this.overdriveDuration = 60;
+    this.overdriveCooldown = 30;
+    this.overdriveDuration = 10;
   }
 
   private resetCore(): void {
@@ -590,8 +821,14 @@ export class GameLoop {
   }
 
   private updateTurret(dt: number): void {
-    // Fire rate with upgrades and overdrive
-    let fireRate = this.config.turretBaseFireRate * this.metaFireRateMult * this.buffFireRateMult;
+    // Fire rate with meta, buff, in-run upgrades, Manual Overclock, and overdrive
+    const inRunFireRateMult = 1 + this.inRunUpgrades.fireRate * 0.12;
+    let fireRate =
+      this.config.turretBaseFireRate *
+      this.metaFireRateMult *
+      this.buffFireRateMult *
+      inRunFireRateMult;
+    if (this.hasTouch) fireRate *= 1.25; // Manual Overclock: +25% fire rate
     if (this.core.overdriveActive) fireRate *= 3;
 
     const fireInterval = 1 / fireRate;
@@ -646,12 +883,32 @@ export class GameLoop {
   }
 
   private fireBullet(): void {
-    const bulletSpeed = this.config.bulletBaseSpeed * this.bulletSpeedMult;
-    const damage = Math.floor(this.config.turretBaseDamage * this.metaDamageMult * this.buffDamageMult);
-    const pierce = this.config.bulletBasePierce + this.bonusPierce;
-    const color = this.core.overdriveActive ? '#FFB800' : '#00F0FF';
+    const hasRailgun = this.evolutions.has('railgunLance');
+    const hasCluster = this.evolutions.has('clusterBarrage');
+    const inRunDamageMult = 1 + this.inRunUpgrades.damage * 0.15;
 
-    const baseAngles = this.spreadShot ? [-0.18, 0, 0.18] : [0];
+    const bulletSpeed =
+      this.config.bulletBaseSpeed * this.bulletSpeedMult * (hasRailgun ? 1.35 : 1);
+    const damage = Math.floor(
+      this.config.turretBaseDamage *
+        this.metaDamageMult *
+        this.buffDamageMult *
+        inRunDamageMult *
+        (hasRailgun ? 1.35 : 1)
+    );
+    const pierce =
+      this.config.bulletBasePierce + this.bonusPierce + (hasRailgun ? 2 : 0);
+    const color = this.core.overdriveActive
+      ? '#FFB800'
+      : hasRailgun
+        ? '#9D4EDD'
+        : '#00F0FF';
+
+    const baseAngles = this.spreadShot
+      ? hasCluster
+        ? [-0.22, -0.075, 0.075, 0.22]
+        : [-0.18, 0, 0.18]
+      : [0];
     const totalPerAngle = 1 + this.multiShotCount;
 
     for (let a = 0; a < baseAngles.length; a++) {
@@ -680,29 +937,47 @@ export class GameLoop {
     const cx = this.core.position.x;
     const cy = this.core.position.y;
     const moveDt = dt * this.enemySpeedMult;
+    const slowRadius = this.getSlowAuraRadius();
+    const tdStacks = this.buffStacks['timeDilation'] ?? 0;
+    const slowFactor = tdStacks > 0 ? Math.min(0.45, 0.25 + (tdStacks - 1) * 0.1) : 0;
 
     for (let i = 0; i < enemies.length; i++) {
       const enemy = enemies[i];
       if (!enemy.active) continue;
 
-      // Update trail
-      enemy.trailHead = (enemy.trailHead + 1) % enemy.trailPositions.length;
-      enemy.trailPositions[enemy.trailHead].x = enemy.position.x;
-      enemy.trailPositions[enemy.trailHead].y = enemy.position.y;
+      if (enemy.hitFlashTimer && enemy.hitFlashTimer > 0) {
+        enemy.hitFlashTimer = Math.max(0, enemy.hitFlashTimer - dt);
+      }
 
-      // Behavior based on kind
-      this.updateEnemyBehavior(enemy, moveDt, cx, cy);
-
-      // Move
-      enemy.position.x += enemy.velocity.x * moveDt;
-      enemy.position.y += enemy.velocity.y * moveDt;
-
-      // Check core collision
       const dx = enemy.position.x - cx;
       const dy = enemy.position.y - cy;
       const dist = Math.hypot(dx, dy);
-      if (dist < enemy.radius + this.core.radius) {
-        this.enemyHitCore(enemy, dx, dy, dist);
+
+      if (enemy.stunTimer && enemy.stunTimer > 0) {
+        enemy.stunTimer = Math.max(0, enemy.stunTimer - dt);
+      } else {
+        const localMoveDt =
+          slowRadius > 0 && dist <= slowRadius ? moveDt * (1 - slowFactor) : moveDt;
+
+        // Update trail
+        enemy.trailHead = (enemy.trailHead + 1) % enemy.trailPositions.length;
+        enemy.trailPositions[enemy.trailHead].x = enemy.position.x;
+        enemy.trailPositions[enemy.trailHead].y = enemy.position.y;
+
+        // Behavior based on kind
+        this.updateEnemyBehavior(enemy, localMoveDt, cx, cy);
+
+        // Move
+        enemy.position.x += enemy.velocity.x * localMoveDt;
+        enemy.position.y += enemy.velocity.y * localMoveDt;
+      }
+
+      // Check core collision
+      const postDx = enemy.position.x - cx;
+      const postDy = enemy.position.y - cy;
+      const postDist = Math.hypot(postDx, postDy);
+      if (postDist < enemy.radius + this.core.radius) {
+        this.enemyHitCore(enemy, postDx, postDy, postDist);
       }
 
       // Screen bounds - despawn if far off screen
@@ -1003,19 +1278,20 @@ export class GameLoop {
   }
 
   private updateCore(dt: number): void {
+    const regenMult = this.evolutions.has('aegisBastion') ? 1.5 : 1;
+
     // Core HP regen (from buff)
     if (this.coreRegenRate > 0 && this.core.hp > 0 && this.core.hp < this.core.maxHp) {
-      this.core.hp = Math.min(this.core.maxHp, this.core.hp + this.coreRegenRate * dt);
+      this.core.hp = Math.min(this.core.maxHp, this.core.hp + this.coreRegenRate * regenMult * dt);
       this.callbacks.onCoreDamaged(this.core.hp, this.core.maxHp);
     }
 
     // Shield regen
     if (this.core.shieldHp < this.core.maxShieldHp) {
-      const now = Date.now() / 1000;
-      if (now - this.core.lastHitTime > this.core.shieldRegenDelay) {
+      if (this.simTime - this.core.lastHitTime > this.core.shieldRegenDelay) {
         this.core.shieldHp = Math.min(
           this.core.maxShieldHp,
-          this.core.shieldHp + this.core.shieldRegenRate * dt
+          this.core.shieldHp + this.core.shieldRegenRate * regenMult * dt
         );
         this.callbacks.onCoreShieldChanged(this.core.shieldHp, this.core.maxShieldHp);
       }
@@ -1023,24 +1299,159 @@ export class GameLoop {
 
     // Overdrive timer
     if (this.core.overdriveActive) {
-      const now = Date.now() / 1000;
-      if (now >= this.core.overdriveEndTime) {
+      if (this.simTime >= this.core.overdriveEndTime) {
         this.core.overdriveActive = false;
-        const cooldownRemaining = this.core.overdriveCooldownEnd - now;
+        const cooldownRemaining = this.core.overdriveCooldownEnd - this.simTime;
         this.callbacks.onOverdriveStateChanged(false, Math.max(0, cooldownRemaining));
       } else {
-        const remaining = this.core.overdriveEndTime - now;
+        const remaining = this.core.overdriveEndTime - this.simTime;
         this.callbacks.onOverdriveStateChanged(true, remaining);
       }
-    } else if (this.core.overdriveCooldownEnd > Date.now() / 1000) {
-      const remaining = this.core.overdriveCooldownEnd - Date.now() / 1000;
+    } else if (this.core.overdriveCooldownEnd > this.simTime) {
+      const remaining = this.core.overdriveCooldownEnd - this.simTime;
       this.callbacks.onOverdriveStateChanged(false, remaining);
     }
   }
 
-  private updateBosses(dt: number): void {
-    // Bosses are included in enemies, but we might need special handling
-    // Already handled in updateEnemyBehavior
+  private updateBosses(_dt: number): void {
+    // Bosses are included in enemies; handled in updateEnemyBehavior
+  }
+
+  private updateOrbitals(dt: number): void {
+    const blades = this.getOrbitalBlades();
+    if (blades.length === 0) return;
+
+    this.orbitalAngle += dt * 2.6;
+    const enemies = entityPool.getActiveEnemies();
+    const bladeRadius = 16;
+    const baseDmg = Math.max(
+      5,
+      Math.floor(
+        this.config.turretBaseDamage *
+          this.metaDamageMult *
+          this.buffDamageMult *
+          (1 + this.inRunUpgrades.damage * 0.15) *
+          1.2
+      )
+    );
+
+    for (let b = 0; b < blades.length; b++) {
+      const blade = blades[b];
+      for (let ei = enemies.length - 1; ei >= 0; ei--) {
+        const enemy = enemies[ei];
+        if (!enemy || !enemy.active) continue;
+        if (enemy.kind === 'phantom' && enemy.glowIntensity < 0.5) continue;
+
+        const nextReadyAt = this.orbitalHitCooldowns.get(enemy.id) ?? 0;
+        if (this.simTime < nextReadyAt) continue;
+
+        const dx = enemy.position.x - blade.x;
+        const dy = enemy.position.y - blade.y;
+        const hitDist = bladeRadius + enemy.radius;
+        if (dx * dx + dy * dy <= hitDist * hitDist) {
+          this.orbitalHitCooldowns.set(enemy.id, this.simTime + 0.35);
+          enemy.hitFlashTimer = 0.07;
+          this.damageBySource.orbital += baseDmg;
+          this.spawnFloatingText(enemy.position.x, enemy.position.y, `${baseDmg}`, '#FFB800', false);
+          entityPool.spawnParticle('spark', blade.x, blade.y, {
+            count: 4,
+            speed: 80,
+            size: 3,
+            life: 160,
+            color: '#FFB800',
+          });
+          this.damageEnemy(enemy, baseDmg, false);
+        }
+      }
+    }
+  }
+
+  private updateLaser(dt: number): void {
+    if (!this.laserActive) return;
+
+    if (this.simTime >= this.laserEndTime) {
+      this.laserActive = false;
+      return;
+    }
+
+    // Sweep 360 degrees over laserDuration
+    this.laserAngle += ((Math.PI * 2) / this.laserDuration) * dt;
+    this.laserTickTimer -= dt;
+    const showPopup = this.laserTickTimer <= 0;
+    if (showPopup) {
+      this.laserTickTimer = 0.15;
+    }
+
+    const cx = this.core.position.x;
+    const cy = this.core.position.y;
+    const bx = Math.cos(this.laserAngle);
+    const by = Math.sin(this.laserAngle);
+    const beamLen = Math.max(this.config.screenWidth, this.config.screenHeight) * 1.25;
+    const dps = 80 * this.metaDamageMult;
+    const frameDamage = dps * dt;
+    const popupDamage = Math.max(1, Math.round(dps * 0.15));
+
+    const enemies = entityPool.getActiveEnemies();
+    for (let ei = enemies.length - 1; ei >= 0; ei--) {
+      const enemy = enemies[ei];
+      if (!enemy || !enemy.active) continue;
+      if (enemy.kind === 'phantom' && enemy.glowIntensity < 0.5) continue;
+
+      const ex = enemy.position.x - cx;
+      const ey = enemy.position.y - cy;
+      const proj = ex * bx + ey * by;
+      if (proj < 0 || proj > beamLen) continue;
+
+      const perpDist = Math.abs(ex * by - ey * bx);
+      if (perpDist <= enemy.radius + 16) {
+        enemy.hitFlashTimer = 0.07;
+        this.damageBySource.skill += frameDamage;
+        if (showPopup) {
+          this.spawnFloatingText(enemy.position.x, enemy.position.y, `${popupDamage}`, '#00F0FF', false);
+        }
+        this.damageEnemy(enemy, frameDamage, false);
+      }
+    }
+  }
+
+  private updateCombatVisuals(dt: number): void {
+    for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
+      const ft = this.floatingTexts[i];
+      ft.y -= 32 * dt;
+      ft.life -= dt;
+      if (ft.life <= 0) {
+        this.floatingTexts.splice(i, 1);
+      }
+    }
+
+    for (let i = this.lightningArcs.length - 1; i >= 0; i--) {
+      const arc = this.lightningArcs[i];
+      arc.life -= dt;
+      if (arc.life <= 0) {
+        this.lightningArcs.splice(i, 1);
+      }
+    }
+  }
+
+  private spawnFloatingText(
+    x: number,
+    y: number,
+    text: string,
+    color: string,
+    isCrit: boolean
+  ): void {
+    if (this.floatingTexts.length >= 50) {
+      this.floatingTexts.shift();
+    }
+    this.floatingTexts.push({
+      x: x + (Math.random() - 0.5) * 16,
+      y: y - 10,
+      text,
+      color,
+      isCrit,
+      life: 0.7,
+      maxLife: 0.7,
+    });
   }
 
   // === Collision Resolution ===
@@ -1072,8 +1483,8 @@ export class GameLoop {
       }
     }
 
-    // EMP vs Enemies
-    if (this.empActive && this.empRadius > 0) {
+    // Revive EMP vs Enemies
+    if (this.empActive && this.empIsRevive && this.empRadius > 0) {
       const cx = this.core.position.x;
       const cy = this.core.position.y;
       for (let ei = enemies.length - 1; ei >= 0; ei--) {
@@ -1083,7 +1494,7 @@ export class GameLoop {
         const dy = enemy.position.y - cy;
         const dist = Math.hypot(dx, dy);
         if (dist < this.empRadius) {
-          // EMP destroys normal enemies, damages bosses
+          // Revive EMP destroys normal enemies, damages bosses
           if (enemy.kind === 'boss') {
             this.damageEnemy(enemy, 50, false);
           } else {
@@ -1098,13 +1509,46 @@ export class GameLoop {
     const hitX = enemy.position.x;
     const hitY = enemy.position.y;
 
+    // Crit roll (Manual Overclock adds +15% crit chance)
+    const effectiveCritChance = Math.min(
+      1,
+      this.critChance + this.inRunUpgrades.crit * 0.05 + (this.hasTouch ? 0.15 : 0)
+    );
+    const isCrit = Math.random() < effectiveCritChance;
+    const finalDamage = isCrit ? Math.floor(bullet.damage * this.critMult) : bullet.damage;
+
+    // Hit flash & knockback along bullet velocity
+    enemy.hitFlashTimer = 0.07;
+    const bSpeed = Math.hypot(bullet.velocity.x, bullet.velocity.y);
+    if (bSpeed > 0) {
+      const kb = enemy.kind === 'boss' ? 2 : 6;
+      enemy.position.x += (bullet.velocity.x / bSpeed) * kb;
+      enemy.position.y += (bullet.velocity.y / bSpeed) * kb;
+    }
+
+    // Track damage & spawn floating text
+    this.damageBySource.turret += finalDamage;
+    this.spawnFloatingText(
+      hitX,
+      hitY,
+      isCrit ? `CRIT! ${finalDamage}` : `${finalDamage}`,
+      isCrit ? '#FFB800' : '#FFFFFF',
+      isCrit
+    );
+
+    if (isCrit) {
+      playHaptic('light');
+    }
+
     // Damage enemy
-    this.damageEnemy(enemy, bullet.damage, true);
+    this.damageEnemy(enemy, finalDamage, true);
 
     // Explosive rounds AoE
     if (this.explosiveRounds) {
-      const aoeRadius = 70;
-      const aoeDamage = Math.max(1, Math.floor(bullet.damage * 0.5));
+      const expStacks = this.buffStacks['explosiveRounds'] ?? 1;
+      const hasCluster = this.evolutions.has('clusterBarrage');
+      const aoeRadius = 65 + expStacks * 15 + (hasCluster ? 40 : 0);
+      const aoeDamage = Math.max(1, Math.floor(finalDamage * (hasCluster ? 0.75 : 0.6)));
       const enemies = entityPool.getActiveEnemies();
       for (let i = enemies.length - 1; i >= 0; i--) {
         const other = enemies[i];
@@ -1112,45 +1556,88 @@ export class GameLoop {
         const edx = other.position.x - hitX;
         const edy = other.position.y - hitY;
         if (edx * edx + edy * edy <= aoeRadius * aoeRadius) {
+          other.hitFlashTimer = 0.07;
+          this.damageBySource.explosive += aoeDamage;
           this.damageEnemy(other, aoeDamage, false);
         }
       }
       entityPool.spawnParticle('explosion', hitX, hitY, {
-        count: 8,
-        speed: 120,
-        size: 4,
-        life: 250,
+        count: 10,
+        speed: 140,
+        size: 5,
+        life: 260,
         color: '#FF4A8D',
+      });
+      entityPool.spawnParticle('emp', hitX, hitY, {
+        count: 6,
+        speed: 180,
+        size: 4,
+        life: 220,
+        color: '#FFB800',
       });
     }
 
-    // Chain lightning to nearest active enemy
+    // Chain lightning to nearby active enemies
     if (this.chainLightning) {
-      const chainRangeSq = 140 * 140;
+      const chainStacks = this.buffStacks['chainLightning'] ?? 1;
+      const hasTesla = this.evolutions.has('teslaStorm');
+      const maxChains = 2 + chainStacks + (hasTesla ? 1 : 0);
+      const chainRange = hasTesla ? 280 : 140;
+      const chainRangeSq = chainRange * chainRange;
+      const chainDamage = Math.max(1, Math.floor(finalDamage * 0.55));
+      const arcColor = hasTesla ? '#FFD600' : '#00F0FF';
       const enemies = entityPool.getActiveEnemies();
-      let chainTarget: EnemyEntity | null = null;
-      let minDistSq = chainRangeSq;
-      for (let i = 0; i < enemies.length; i++) {
-        const other = enemies[i];
-        if (!other.active || other === enemy) continue;
-        const cdx = other.position.x - hitX;
-        const cdy = other.position.y - hitY;
-        const d2 = cdx * cdx + cdy * cdy;
-        if (d2 < minDistSq) {
-          minDistSq = d2;
-          chainTarget = other;
+
+      const visited = new Set<EnemyEntity>([enemy]);
+      let fromX = hitX;
+      let fromY = hitY;
+
+      for (let c = 0; c < maxChains; c++) {
+        let chainTarget: EnemyEntity | null = null;
+        let minDistSq = chainRangeSq;
+
+        for (let i = 0; i < enemies.length; i++) {
+          const other = enemies[i];
+          if (!other.active || visited.has(other)) continue;
+          const cdx = other.position.x - fromX;
+          const cdy = other.position.y - fromY;
+          const d2 = cdx * cdx + cdy * cdy;
+          if (d2 < minDistSq) {
+            minDistSq = d2;
+            chainTarget = other;
+          }
         }
-      }
-      if (chainTarget) {
-        const chainDamage = Math.max(1, Math.floor(bullet.damage * 0.5));
-        this.damageEnemy(chainTarget, chainDamage, false);
-        entityPool.spawnParticle('spark', chainTarget.position.x, chainTarget.position.y, {
+
+        if (!chainTarget) break;
+
+        visited.add(chainTarget);
+        const targetX = chainTarget.position.x;
+        const targetY = chainTarget.position.y;
+
+        this.lightningArcs.push({
+          x1: fromX,
+          y1: fromY,
+          x2: targetX,
+          y2: targetY,
+          color: arcColor,
+          life: 0.16,
+          maxLife: 0.16,
+        });
+
+        chainTarget.hitFlashTimer = 0.07;
+        this.damageBySource.lightning += chainDamage;
+        this.spawnFloatingText(targetX, targetY, `${chainDamage}`, arcColor, false);
+        entityPool.spawnParticle('spark', targetX, targetY, {
           count: 4,
           speed: 90,
           size: 3,
           life: 180,
-          color: '#00F0FF',
+          color: arcColor,
         });
+        this.damageEnemy(chainTarget, chainDamage, false);
+
+        fromX = targetX;
+        fromY = targetY;
       }
     }
 
@@ -1192,9 +1679,11 @@ export class GameLoop {
   }
 
   private killEnemy(enemy: EnemyEntity, _showNumbers: boolean): void {
-    // Score & shards
+    // Score, shards & in-run energy
     this.shardsThisRun += Math.floor(enemy.scoreValue * this.scoreMult * this.adShardMultiplier);
     const shardValue = Math.max(1, Math.floor(enemy.scoreValue * this.shardValueMult * this.adShardMultiplier));
+    const energyReward = enemy.kind === 'boss' ? 80 : 8 + Math.floor(this.currentWave * 1.5);
+    this.energyThisRun += energyReward;
 
     if (enemy.kind !== 'boss') {
       this.waveManager.registerEnemyKilled();
@@ -1241,9 +1730,11 @@ export class GameLoop {
         color: enemy.color,
       });
       this.callbacks.onScreenShake(40, 1.0);
-      // Drop crate - handled by meta store
+      playHaptic('heavy');
+      playAudio('explosion');
     }
 
+    this.orbitalHitCooldowns.delete(enemy.id);
     entityPool.despawnEnemy(enemy);
   }
 
@@ -1257,7 +1748,7 @@ export class GameLoop {
 
     // Damage core
     const damage = 5 + enemy.wave * 0.5;
-    this.core.lastHitTime = Date.now() / 1000;
+    this.core.lastHitTime = this.simTime;
 
     if (this.core.shieldHp > 0) {
       this.core.shieldHp = Math.max(0, this.core.shieldHp - damage);
@@ -1285,6 +1776,35 @@ export class GameLoop {
       });
 
       this.callbacks.onScreenShake(5, 0.2);
+      playHaptic('medium');
+    }
+
+    // Aegis Bastion reflection: core reflects 25 AoE damage when hit
+    if (this.evolutions.has('aegisBastion')) {
+      const reflectRadiusSq = 120 * 120;
+      const reflectDamage = 25;
+      const cx = this.core.position.x;
+      const cy = this.core.position.y;
+      const enemies = entityPool.getActiveEnemies();
+      for (let i = enemies.length - 1; i >= 0; i--) {
+        const other = enemies[i];
+        if (!other.active) continue;
+        const rdx = other.position.x - cx;
+        const rdy = other.position.y - cy;
+        if (rdx * rdx + rdy * rdy <= reflectRadiusSq) {
+          other.hitFlashTimer = 0.07;
+          this.damageBySource.skill += reflectDamage;
+          this.spawnFloatingText(other.position.x, other.position.y, `${reflectDamage}`, '#00E676', false);
+          this.damageEnemy(other, reflectDamage, false);
+        }
+      }
+      entityPool.spawnParticle('shield', cx, cy, {
+        count: 10,
+        speed: 140,
+        size: 4,
+        life: 240,
+        color: '#00E676',
+      });
     }
 
     // Overdrive grants invincibility
@@ -1339,6 +1859,39 @@ export class GameLoop {
     }
   }
 
+  // === In-Run Economy ===
+
+  getEnergyThisRun(): number {
+    return this.energyThisRun;
+  }
+
+  getInRunUpgradeCost(key: InRunUpgradeKey): number {
+    const level = this.inRunUpgrades[key];
+    return Math.floor(15 * Math.pow(1.35, level));
+  }
+
+  getInRunUpgradeLevel(key: InRunUpgradeKey): number {
+    return this.inRunUpgrades[key];
+  }
+
+  purchaseInRunUpgrade(key: InRunUpgradeKey): boolean {
+    const cost = this.getInRunUpgradeCost(key);
+    if (this.energyThisRun < cost) return false;
+
+    this.energyThisRun -= cost;
+    this.inRunUpgrades[key] += 1;
+
+    if (key === 'shield') {
+      this.core.maxShieldHp += 25;
+      this.core.shieldHp = Math.min(this.core.maxShieldHp, this.core.shieldHp + 25);
+      this.callbacks.onCoreShieldChanged(this.core.shieldHp, this.core.maxShieldHp);
+    }
+
+    playHaptic('selection');
+    playAudio('powerup');
+    return true;
+  }
+
   // === Getters ===
 
   getState(): GameState {
@@ -1370,8 +1923,7 @@ export class GameLoop {
   }
 
   getOverdriveCooldown(): number {
-    const now = Date.now() / 1000;
-    return Math.max(0, this.core.overdriveCooldownEnd - now);
+    return Math.max(0, this.core.overdriveCooldownEnd - this.simTime);
   }
 
   isOverdriveActive(): boolean {
@@ -1379,7 +1931,78 @@ export class GameLoop {
   }
 
   isOverdriveReady(): boolean {
-    return Date.now() / 1000 >= this.core.overdriveCooldownEnd;
+    return this.simTime >= this.core.overdriveCooldownEnd;
+  }
+
+  getEMPCooldown(): number {
+    return Math.max(0, this.empCooldownEnd - this.simTime);
+  }
+
+  isEMPReady(): boolean {
+    return this.simTime >= this.empCooldownEnd;
+  }
+
+  getLaserState(): { active: boolean; angle: number; cooldown: number; ready: boolean } {
+    return {
+      active: this.laserActive,
+      angle: this.laserAngle,
+      cooldown: Math.max(0, this.laserCooldownEnd - this.simTime),
+      ready: !this.laserActive && this.simTime >= this.laserCooldownEnd,
+    };
+  }
+
+  getSlowAuraRadius(): number {
+    return (this.buffStacks['timeDilation'] ?? 0) > 0 ? 200 : 0;
+  }
+
+  getEvolutions(): WeaponEvolutionId[] {
+    return Array.from(this.evolutions);
+  }
+
+  getLastEvolutionUnlocked(): string | null {
+    return this.lastEvolutionUnlocked;
+  }
+
+  getOrbitalBlades(): { x: number; y: number; angle: number }[] {
+    const count = this.evolutions.has('solarOrbitals')
+      ? 3
+      : this.currentWave >= 3 || (this.buffStacks['shieldCapacity'] ?? 0) > 0
+        ? 1
+        : 0;
+    if (count === 0) return [];
+
+    const orbitRadius = this.core.radius + 46;
+    const cx = this.core.position.x;
+    const cy = this.core.position.y;
+    const blades: { x: number; y: number; angle: number }[] = [];
+
+    for (let i = 0; i < count; i++) {
+      const angle = this.orbitalAngle + (Math.PI * 2 * i) / count;
+      blades.push({
+        x: cx + Math.cos(angle) * orbitRadius,
+        y: cy + Math.sin(angle) * orbitRadius,
+        angle,
+      });
+    }
+    return blades;
+  }
+
+  getFloatingTexts(): readonly FloatingText[] {
+    return this.floatingTexts;
+  }
+
+  getLightningArcs(): readonly LightningArc[] {
+    return this.lightningArcs;
+  }
+
+  getDamageBreakdown(): {
+    turret: number;
+    lightning: number;
+    explosive: number;
+    orbital: number;
+    skill: number;
+  } {
+    return { ...this.damageBySource };
   }
 
   // For debugging

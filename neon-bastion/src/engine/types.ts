@@ -69,7 +69,38 @@ export interface EnemyEntity extends BaseEntity {
   glowIntensity: number;
   trailPositions: Vec2[]; // Fixed-size circular buffer
   trailHead: number;
+  hitFlashTimer?: number;
+  stunTimer?: number;
 }
+
+export interface FloatingText {
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  isCrit: boolean;
+  life: number;
+  maxLife: number;
+}
+
+export interface LightningArc {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+export type InRunUpgradeKey = 'damage' | 'fireRate' | 'crit' | 'shield';
+
+export type WeaponEvolutionId =
+  | 'teslaStorm'
+  | 'clusterBarrage'
+  | 'railgunLance'
+  | 'solarOrbitals'
+  | 'aegisBastion';
 
 export interface BulletEntity extends BaseEntity {
   type: 'bullet';

@@ -4,6 +4,7 @@
  */
 
 import React, { useMemo } from 'react';
+import { Platform } from 'react-native';
 import {
   Canvas,
   Picture,
@@ -11,7 +12,10 @@ import {
   Skia,
   BlendMode,
   PaintStyle,
+  StrokeCap,
   SkPath,
+  SkFont,
+  matchFont,
 } from '@shopify/react-native-skia';
 import {
   EnemyEntity,
@@ -20,6 +24,8 @@ import {
   ParticleEntity,
   CoreEntity,
   BossEntity,
+  FloatingText,
+  LightningArc,
 } from './types';
 import { Colors } from '../constants/theme';
 
@@ -37,6 +43,11 @@ interface RendererProps {
   height: number;
   frameTick?: number;
   turretAngle?: number;
+  floatingTexts?: readonly FloatingText[];
+  lightningArcs?: readonly LightningArc[];
+  orbitalBlades?: readonly { x: number; y: number; angle: number }[];
+  slowAuraRadius?: number;
+  laserState?: { active: boolean; angle: number };
   testID?: string;
 }
 
@@ -63,12 +74,25 @@ interface Paints {
   enemyGlow: Map<EnemyEntity['kind'], SkPaint>;
   enemyHPFill: SkPaint;
   enemyHPStroke: SkPaint;
+  enemyHitFlash: SkPaint;
   bossWeakPoint: SkPaint;
   shardInner: SkPaint;
   shardMagnet: SkPaint;
   empRing: SkPaint;
   empGlow: SkPaint;
   empRay: SkPaint;
+  slowAuraFill: SkPaint;
+  slowAuraGlow: SkPaint;
+  slowAuraRing: SkPaint;
+  laserOuter: SkPaint;
+  laserMid: SkPaint;
+  laserCore: SkPaint;
+  bladeGlow: SkPaint;
+  bladeFill: SkPaint;
+  bladeEdge: SkPaint;
+  lightningGlow: SkPaint;
+  lightningCore: SkPaint;
+  floatingText: SkPaint;
   dynamicFill: SkPaint;
   dynamicFillPlus: SkPaint;
   dynamicStroke: SkPaint;
@@ -84,6 +108,7 @@ interface Shapes {
   bulletBolt: SkPath;
   shardOuter: SkPath;
   shardInner: SkPath;
+  orbitalBlade: SkPath;
 }
 
 const ENEMY_COLORS: Record<EnemyEntity['kind'], string> = {
@@ -132,6 +157,28 @@ function createPaints(): Paints {
     enemyGlow.set(kind, makePaint(PaintStyle.Stroke, color, 2, 0.7, BlendMode.Plus));
   });
 
+  const slowAuraRing = makePaint(PaintStyle.Stroke, Colors.neonPurple, 2, 0.32, BlendMode.Plus);
+  try {
+    const dashEffect = Skia.PathEffect?.MakeDash([10, 8], 0);
+    if (dashEffect) {
+      slowAuraRing.setPathEffect(dashEffect);
+    }
+  } catch {
+    // Fallback to solid ring if PathEffect is unavailable
+  }
+
+  const laserOuter = makePaint(PaintStyle.Stroke, Colors.secondary, 26, 0.35, BlendMode.Plus);
+  laserOuter.setStrokeCap(StrokeCap.Round);
+  const laserMid = makePaint(PaintStyle.Stroke, Colors.secondaryContainer, 12, 0.78, BlendMode.Plus);
+  laserMid.setStrokeCap(StrokeCap.Round);
+  const laserCore = makePaint(PaintStyle.Stroke, '#FFFFFF', 4, 0.98, BlendMode.Plus);
+  laserCore.setStrokeCap(StrokeCap.Round);
+
+  const lightningGlow = makePaint(PaintStyle.Stroke, Colors.primary, 6, 0.65, BlendMode.Plus);
+  lightningGlow.setStrokeCap(StrokeCap.Round);
+  const lightningCore = makePaint(PaintStyle.Stroke, '#FFFFFF', 2, 0.95, BlendMode.Plus);
+  lightningCore.setStrokeCap(StrokeCap.Round);
+
   return {
     gridLine: makePaint(PaintStyle.Stroke, Colors.outlineVariant, 0.5),
     gridLineGlow: makePaint(PaintStyle.Stroke, Colors.primary, 1, 0.15),
@@ -154,6 +201,7 @@ function createPaints(): Paints {
     enemyGlow,
     enemyHPFill: makePaint(PaintStyle.Fill, Colors.emeraldGreen),
     enemyHPStroke: makePaint(PaintStyle.Stroke, Colors.outline, 1),
+    enemyHitFlash: makePaint(PaintStyle.Fill, '#FFFFFF', undefined, 0.9, BlendMode.Plus),
     bossWeakPoint: makePaint(PaintStyle.Stroke, Colors.emeraldGreen, 3, 1, BlendMode.Plus),
 
     shardInner: makePaint(PaintStyle.Stroke, Colors.tertiaryContainer, 1, 0.8, BlendMode.Plus),
@@ -162,6 +210,23 @@ function createPaints(): Paints {
     empRing: makePaint(PaintStyle.Stroke, Colors.neonPurple, 4, 0.8, BlendMode.Plus),
     empGlow: makePaint(PaintStyle.Stroke, Colors.neonPurple, 12, 0.3, BlendMode.Plus),
     empRay: makePaint(PaintStyle.Stroke, Colors.neonPurple, 2, 0.6, BlendMode.Plus),
+
+    slowAuraFill: makePaint(PaintStyle.Fill, Colors.primary, undefined, 0.05, BlendMode.Plus),
+    slowAuraGlow: makePaint(PaintStyle.Stroke, Colors.primary, 6, 0.14, BlendMode.Plus),
+    slowAuraRing,
+
+    laserOuter,
+    laserMid,
+    laserCore,
+
+    bladeGlow: makePaint(PaintStyle.Stroke, Colors.primary, 5, 0.65, BlendMode.Plus),
+    bladeFill: makePaint(PaintStyle.Fill, Colors.tertiary, undefined, 0.95),
+    bladeEdge: makePaint(PaintStyle.Stroke, '#FFFFFF', 1.2, 0.9, BlendMode.Plus),
+
+    lightningGlow,
+    lightningCore,
+
+    floatingText: makePaint(PaintStyle.Fill, '#FFFFFF'),
 
     dynamicFill: makePaint(PaintStyle.Fill),
     dynamicFillPlus: makePaint(PaintStyle.Fill, undefined, undefined, 1, BlendMode.Plus),
@@ -242,6 +307,13 @@ function createShapes(): Shapes {
   bulletBolt.lineTo(-6, -1);
   bulletBolt.close();
 
+  const orbitalBlade = Skia.PathBuilder.Make();
+  orbitalBlade.moveTo(14, 0);
+  orbitalBlade.lineTo(0, 5.5);
+  orbitalBlade.lineTo(-14, 0);
+  orbitalBlade.lineTo(0, -5.5);
+  orbitalBlade.close();
+
   return {
     enemyShapes: {
       drone: drone.detach(),
@@ -256,7 +328,135 @@ function createShapes(): Shapes {
     bulletBolt: bulletBolt.detach(),
     shardOuter: buildDiamondPath(10),
     shardInner: buildDiamondPath(6),
+    orbitalBlade: orbitalBlade.detach(),
   };
+}
+
+function drawSlowAura(
+  canvas: SkCanvas,
+  cx: number,
+  cy: number,
+  slowAuraRadius: number,
+  paints: Paints
+): void {
+  if (slowAuraRadius <= 0) return;
+  canvas.drawCircle(cx, cy, slowAuraRadius, paints.slowAuraFill);
+  canvas.drawCircle(cx, cy, slowAuraRadius, paints.slowAuraGlow);
+  canvas.drawCircle(cx, cy, slowAuraRadius, paints.slowAuraRing);
+}
+
+function drawOrbitalLaser(
+  canvas: SkCanvas,
+  cx: number,
+  cy: number,
+  laserState: { active: boolean; angle: number } | undefined,
+  width: number,
+  height: number,
+  paints: Paints
+): void {
+  if (!laserState?.active) return;
+
+  const length = Math.max(width, height);
+  const ex = cx + Math.cos(laserState.angle) * length;
+  const ey = cy + Math.sin(laserState.angle) * length;
+
+  canvas.drawLine(cx, cy, ex, ey, paints.laserOuter);
+  canvas.drawLine(cx, cy, ex, ey, paints.laserMid);
+  canvas.drawLine(cx, cy, ex, ey, paints.laserCore);
+  canvas.drawCircle(cx, cy, 10, paints.barrelTip);
+}
+
+function drawOrbitalBlades(
+  canvas: SkCanvas,
+  orbitalBlades: readonly { x: number; y: number; angle: number }[] | undefined,
+  paints: Paints,
+  shapes: Shapes
+): void {
+  if (!orbitalBlades || orbitalBlades.length === 0) return;
+
+  for (let i = 0; i < orbitalBlades.length; i++) {
+    const blade = orbitalBlades[i];
+    canvas.save();
+    canvas.translate(blade.x, blade.y);
+    canvas.rotate((blade.angle * 180) / Math.PI, 0, 0);
+    canvas.drawPath(shapes.orbitalBlade, paints.bladeGlow);
+    canvas.drawPath(shapes.orbitalBlade, paints.bladeFill);
+    canvas.drawPath(shapes.orbitalBlade, paints.bladeEdge);
+    canvas.restore();
+  }
+}
+
+function drawLightningArcs(
+  canvas: SkCanvas,
+  lightningArcs: readonly LightningArc[] | undefined,
+  paints: Paints
+): void {
+  if (!lightningArcs || lightningArcs.length === 0) return;
+
+  const segments = 5;
+  for (let i = 0; i < lightningArcs.length; i++) {
+    const arc = lightningArcs[i];
+    const ratio = arc.maxLife > 0 ? Math.max(0, Math.min(1, arc.life / arc.maxLife)) : 1;
+    if (ratio <= 0.01) continue;
+
+    const dx = arc.x2 - arc.x1;
+    const dy = arc.y2 - arc.y1;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 1) continue;
+
+    // Unit perpendicular vector for jagged bolt offsets
+    const nx = -dy / dist;
+    const ny = dx / dist;
+    const maxJitter = Math.min(18, dist * 0.16);
+
+    paints.lightningGlow.setColor(getCachedColor(paints.colorCache, arc.color || Colors.primary));
+    paints.lightningGlow.setAlphaf(0.75 * ratio);
+    paints.lightningCore.setAlphaf(0.95 * ratio);
+
+    let prevX = arc.x1;
+    let prevY = arc.y1;
+
+    for (let s = 1; s <= segments; s++) {
+      const t = s / segments;
+      let nextX = arc.x1 + dx * t;
+      let nextY = arc.y1 + dy * t;
+      if (s < segments) {
+        // Deterministic pseudo-random jitter per segment so each frame crackles cleanly
+        const seed = Math.sin((arc.x1 + s * 37.3) * 12.9898 + (arc.y2 + arc.life * 60) * 78.233);
+        const offset = seed * maxJitter;
+        nextX += nx * offset;
+        nextY += ny * offset;
+      }
+      canvas.drawLine(prevX, prevY, nextX, nextY, paints.lightningGlow);
+      canvas.drawLine(prevX, prevY, nextX, nextY, paints.lightningCore);
+      prevX = nextX;
+      prevY = nextY;
+    }
+  }
+}
+
+function drawFloatingTexts(
+  canvas: SkCanvas,
+  floatingTexts: readonly FloatingText[] | undefined,
+  paints: Paints,
+  fonts: { normal: SkFont | null; crit: SkFont | null }
+): void {
+  if (!floatingTexts || floatingTexts.length === 0) return;
+  if (!fonts.normal && !fonts.crit) return;
+
+  for (let i = 0; i < floatingTexts.length; i++) {
+    const ft = floatingTexts[i];
+    const ratio = ft.maxLife > 0 ? Math.max(0, Math.min(1, ft.life / ft.maxLife)) : Math.max(0, Math.min(1, ft.life));
+    if (ratio <= 0.01) continue;
+
+    const font = ft.isCrit ? (fonts.crit ?? fonts.normal) : (fonts.normal ?? fonts.crit);
+    if (!font) continue;
+
+    const color = ft.isCrit ? '#FFB800' : (ft.color || '#FFFFFF');
+    paints.floatingText.setColor(getCachedColor(paints.colorCache, color));
+    paints.floatingText.setAlphaf(ratio);
+    canvas.drawText(ft.text, ft.x, ft.y, paints.floatingText, font);
+  }
 }
 
 function drawEMP(
@@ -363,6 +563,10 @@ function drawEnemies(
       canvas.rotate((enemy.rotation * 180) / Math.PI, 0, 0);
       canvas.scale(enemy.radius, enemy.radius);
       canvas.drawPath(shapes.enemyShapes[enemy.kind], bodyPaint);
+      if ((enemy.hitFlashTimer ?? 0) > 0) {
+        paints.enemyHitFlash.setAlphaf(Math.min(0.95, (enemy.hitFlashTimer ?? 0) * 8));
+        canvas.drawPath(shapes.enemyShapes[enemy.kind], paints.enemyHitFlash);
+      }
       canvas.restore();
     }
 
@@ -619,6 +823,11 @@ export const Renderer = React.memo(function Renderer({
   height,
   frameTick,
   turretAngle = -Math.PI / 2,
+  floatingTexts,
+  lightningArcs,
+  orbitalBlades,
+  slowAuraRadius = 0,
+  laserState,
   testID = 'game-renderer',
 }: RendererProps) {
   const safeWidth = Math.max(1, width);
@@ -626,6 +835,28 @@ export const Renderer = React.memo(function Renderer({
 
   const paints = useMemo(() => createPaints(), []);
   const shapes = useMemo(() => createShapes(), []);
+  const fonts = useMemo(() => {
+    try {
+      const fontFamily = Platform.select({
+        ios: 'Menlo',
+        android: 'monospace',
+        default: 'sans-serif',
+      });
+      return {
+        normal: matchFont({ fontFamily, fontSize: 13, fontWeight: 'bold' }),
+        crit: matchFont({ fontFamily, fontSize: 17, fontWeight: 'bold' }),
+      };
+    } catch {
+      try {
+        return {
+          normal: matchFont({ fontSize: 13, fontWeight: 'bold' }),
+          crit: matchFont({ fontSize: 17, fontWeight: 'bold' }),
+        };
+      } catch {
+        return { normal: null, crit: null };
+      }
+    }
+  }, []);
 
   const gridPath = useMemo(() => {
     const cellSize = 40;
@@ -678,13 +909,25 @@ export const Renderer = React.memo(function Renderer({
           }
 
           canvas.drawPath(gridPath, paints.gridLine);
+          drawSlowAura(canvas, core.position.x, core.position.y, slowAuraRadius, paints);
           drawEMP(canvas, core.position.x, core.position.y, emp, paints);
           drawEnemyTrails(canvas, enemies, paints);
           drawEnemies(canvas, enemies, paints, shapes, overdriveActive);
+          drawOrbitalLaser(
+            canvas,
+            core.position.x,
+            core.position.y,
+            laserState,
+            safeWidth,
+            safeHeight,
+            paints
+          );
+          drawLightningArcs(canvas, lightningArcs, paints);
           drawBulletTrails(canvas, bullets, paints);
           drawBullets(canvas, bullets, paints, shapes);
           drawShards(canvas, shards, paints, shapes);
           drawParticles(canvas, particles, paints);
+          drawOrbitalBlades(canvas, orbitalBlades, paints, shapes);
           drawCore(
             canvas,
             core,
@@ -694,6 +937,7 @@ export const Renderer = React.memo(function Renderer({
             overdriveCooldown,
             turretAngle
           );
+          drawFloatingTexts(canvas, floatingTexts, paints, fonts);
 
           canvas.restore();
         },
@@ -713,8 +957,14 @@ export const Renderer = React.memo(function Renderer({
       safeWidth,
       safeHeight,
       turretAngle,
+      floatingTexts,
+      lightningArcs,
+      orbitalBlades,
+      slowAuraRadius,
+      laserState,
       paints,
       shapes,
+      fonts,
       gridPath,
       barrelPath,
     ]

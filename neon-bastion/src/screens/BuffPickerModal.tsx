@@ -53,6 +53,8 @@ interface BuffPickerModalProps {
   wave: number;
   onSelect: (buff: BuffKind) => void;
   onClose: () => void;
+  onReroll?: () => void;
+  rerollsRemaining?: number;
   testID?: string;
 }
 
@@ -61,14 +63,16 @@ export const BuffPickerModal = React.memo(function BuffPickerModal({
   wave,
   onSelect,
   onClose,
+  onReroll,
+  rerollsRemaining,
   testID = 'buff-picker-modal',
 }: BuffPickerModalProps) {
-  // Generate 3 random buffs
+  // Generate 3 random buffs (regenerates when wave changes or a reroll succeeds)
   const buffOptions = useMemo(() => {
     const allBuffs = Object.keys(BUFFS) as BuffKind[];
     const shuffled = [...allBuffs].sort(() => Math.random() - 0.5);
     return shuffled.slice(0, 3);
-  }, [wave]);
+  }, [wave, rerollsRemaining]);
 
   // Animation shared values
   const anim0 = useSharedValue(0);
@@ -221,18 +225,49 @@ export const BuffPickerModal = React.memo(function BuffPickerModal({
           })}
         </View>
 
-        {/* Skip button */}
-        <TouchableOpacity
-          style={styles.skipButton}
-          onPress={onClose}
-          activeOpacity={0.7}
-          testID="buff-skip-button"
-          accessibilityLabel="Skip upgrade"
-        >
-          <Text style={[Typography.labelLg, { color: Colors.onSurfaceVariant }]} testID="buff-skip-text">
-            Skip (Tap Outside)
-          </Text>
-        </TouchableOpacity>
+        {/* Footer Actions: Reroll (Ad) + Skip */}
+        <View style={styles.footerActions}>
+          {onReroll && (
+            <TouchableOpacity
+              style={[
+                styles.rerollButton,
+                rerollsRemaining !== undefined && rerollsRemaining <= 0 && styles.rerollButtonDisabled,
+              ]}
+              onPress={onReroll}
+              disabled={rerollsRemaining !== undefined && rerollsRemaining <= 0}
+              activeOpacity={0.8}
+              testID="buff-reroll-button"
+              accessibilityLabel={`Reroll buff options by watching an ad${rerollsRemaining !== undefined ? `, ${rerollsRemaining} remaining` : ''}`}
+            >
+              <Text
+                style={[
+                  Typography.labelSm,
+                  {
+                    color:
+                      rerollsRemaining !== undefined && rerollsRemaining <= 0
+                        ? Colors.outline
+                        : Colors.tertiary,
+                  },
+                ]}
+                testID="buff-reroll-text"
+              >
+                🎲 REROLL (AD){rerollsRemaining !== undefined ? ` (${rerollsRemaining})` : ''}
+              </Text>
+            </TouchableOpacity>
+          )}
+
+          <TouchableOpacity
+            style={styles.skipButton}
+            onPress={onClose}
+            activeOpacity={0.7}
+            testID="buff-skip-button"
+            accessibilityLabel="Skip upgrade"
+          >
+            <Text style={[Typography.labelLg, { color: Colors.onSurfaceVariant }]} testID="buff-skip-text">
+              {onReroll ? 'Skip' : 'Skip (Tap Outside)'}
+            </Text>
+          </TouchableOpacity>
+        </View>
       </View>
     </View>
   );
@@ -339,6 +374,26 @@ const styles = StyleSheet.create({
     height: 3,
     borderBottomLeftRadius: BorderRadius.lg,
     borderBottomRightRadius: BorderRadius.lg,
+  },
+  footerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.md,
+  },
+  rerollButton: {
+    paddingVertical: Spacing.sm,
+    paddingHorizontal: Spacing.md,
+    borderRadius: BorderRadius.full,
+    borderWidth: 1,
+    borderColor: Colors.tertiary,
+    backgroundColor: 'rgba(255, 184, 0, 0.12)',
+    ...Shadow.neonGlow(Colors.tertiary, 0.25),
+  },
+  rerollButtonDisabled: {
+    borderColor: Colors.outlineVariant,
+    backgroundColor: Colors.surfaceContainer,
+    opacity: 0.5,
   },
   skipButton: {
     alignSelf: 'center',

@@ -1,53 +1,89 @@
 /**
  * AudioHapticsService - Handles haptic feedback and audio cues
- * Zero-crash guarantee: __DEV__ console-log fallbacks when expo-haptics/expo-av not linked
- * Safe no-op when native modules aren't available
+ * Zero-crash guarantee: safe try/catch around expo-haptics and store access
+ * Honors user settings for hapticsEnabled and soundEnabled
  */
 
-import { Platform } from 'react-native';
+import * as Haptics from 'expo-haptics';
+import { useMetaStore } from '../store/useMetaStore';
 
 // Development fallback: log haptic events to console
 const devLog = (event: string, data?: Record<string, unknown>): void => {
   if (__DEV__) {
     const dataStr = data ? Object.entries(data).map(([k, v]) => `${k}: ${v}`).join(', ') : '';
     console.log(`[Haptics] ${event}${dataStr ? ` [${dataStr}]` : ''}`);
-    return;
   }
 };
 
-// Play haptic feedback (light, medium, heavy, selection, notification)
-// Maps to expo-haptics styles in production
-export function playHaptic(style: 'light' | 'medium' | 'heavy' | 'selection' | 'notification' = 'medium'): void {
-  if (__DEV__) {
-    devLog('haptic_trigger', { style });
-    return;
+function isHapticsEnabled(): boolean {
+  try {
+    return useMetaStore.getState().settings.hapticsEnabled;
+  } catch {
+    return true;
   }
-  // Production: expo-haptics.playSound(style);
 }
 
-// Play audio cue from expo-av sound pool
+function isSoundEnabled(): boolean {
+  try {
+    return useMetaStore.getState().settings.soundEnabled;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Play haptic feedback if enabled in settings.
+ * Safely catches unsupported-platform or unlinked native module errors.
+ */
+export function playHaptic(
+  style: 'light' | 'medium' | 'heavy' | 'selection' | 'notification' = 'medium'
+): void {
+  if (!isHapticsEnabled()) return;
+
+  try {
+    switch (style) {
+      case 'light':
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+        break;
+      case 'medium':
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+        break;
+      case 'heavy':
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
+        break;
+      case 'selection':
+        void Haptics.selectionAsync().catch(() => {});
+        break;
+      case 'notification':
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        break;
+    }
+  } catch {
+    // Safe no-op when native haptics aren't available
+  }
+}
+
+/**
+ * Play audio cue from sound pool if soundEnabled is true.
+ */
 export function playAudio(soundName: 'shoot' | 'explosion' | 'powerup' | 'hit' | 'coin'): void {
-  if (__DEV__) {
-    devLog('audio_play', { soundName });
-    return;
-  }
-  // Production: expo-av sound playback
+  if (!isSoundEnabled()) return;
+  devLog('audio_play', { soundName });
 }
 
-// Trigger screen shake effect
+/**
+ * Trigger screen shake cue.
+ */
 export function triggerScreenShake(intensity: 'light' | 'medium' | 'heavy' = 'medium'): void {
-  if (__DEV__) {
-    devLog('screen_shake', { intensity });
-    return;
-  }
-  // Production: Reanimated shared value animation for camera shake
+  devLog('screen_shake', { intensity });
 }
 
-// Log haptic event for analytics
-export function logHapticEvent(event: 'haptic_trigger' | 'audio_play' | 'screen_shake', properties?: Record<string, unknown>): void {
-  if (__DEV__) {
-    devLog(event, properties);
-    return;
-  }
-  // Production: analytics log
+/**
+ * Log haptic/audio event for diagnostics.
+ */
+export function logHapticEvent(
+  event: 'haptic_trigger' | 'audio_play' | 'screen_shake',
+  properties?: Record<string, unknown>
+): void {
+  devLog(event, properties);
 }

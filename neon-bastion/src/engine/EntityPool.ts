@@ -110,6 +110,8 @@ export class EntityPool {
       glowIntensity: 1,
       trailPositions: Array.from({ length: 8 }, () => ({ x: 0, y: 0 })),
       trailHead: 0,
+      hitFlashTimer: 0,
+      stunTimer: 0,
     };
   }
 
@@ -287,6 +289,8 @@ export class EntityPool {
     enemy.behaviorPhase = 0;
     enemy.glowIntensity = 1;
     enemy.trailHead = 0;
+    enemy.hitFlashTimer = 0;
+    enemy.stunTimer = 0;
 
     // Reset trail positions
     for (let i = 0; i < enemy.trailPositions.length; i++) {
@@ -331,6 +335,8 @@ export class EntityPool {
     boss.behaviorPhase = 0;
     boss.glowIntensity = 1.5;
     boss.trailHead = 0;
+    boss.hitFlashTimer = 0;
+    boss.stunTimer = 0;
     boss.phase = 0;
     boss.maxPhases = config.phases;
     boss.phaseHpThresholds = this.generatePhaseThresholds(config.hp, config.phases);

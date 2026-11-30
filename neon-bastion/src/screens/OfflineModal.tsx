@@ -19,12 +19,16 @@ export const OfflineModal = React.memo(function OfflineModal({
   const { getOfflineEarnings, claimOfflineEarnings } = useMetaStore();
   const [earnings, setEarnings] = useState<{ shards: number; minutes: number } | null>(null);
 
+  const [isClaiming, setIsClaiming] = useState(false);
+
   const modalAnim = useSharedValue(0);
   const claimAnim = useSharedValue(0);
   const particleAnim = useSharedValue(0);
 
   useEffect(() => {
     if (visible) {
+      setIsClaiming(false);
+      claimAnim.value = 0;
       const offline = getOfflineEarnings();
       if (offline) {
         setEarnings(offline);
@@ -39,6 +43,8 @@ export const OfflineModal = React.memo(function OfflineModal({
   }, [visible, getOfflineEarnings, onClose]);
 
   const handleClaim = (doubled: boolean) => {
+    if (isClaiming) return;
+    setIsClaiming(true);
     claimAnim.value = withTiming(1, { duration: 400 });
     particleAnim.value = withTiming(1, { duration: 600 });
 
@@ -54,8 +60,8 @@ export const OfflineModal = React.memo(function OfflineModal({
   })) as any;
 
   const claimAnimatedStyle = useAnimatedStyle(() => ({
-    opacity: claimAnim.value,
-    transform: [{ translateY: interpolate(claimAnim.value, [0, 1], [0, -50]) }],
+    opacity: interpolate(claimAnim.value, [0, 1], [1, 0]),
+    transform: [{ translateY: interpolate(claimAnim.value, [0, 1], [0, -30]) }],
   })) as any;
 
   const particleAnimatedStyle = useAnimatedStyle(() => ({
@@ -141,7 +147,7 @@ export const OfflineModal = React.memo(function OfflineModal({
             title={`CLAIM ${earnings.shards.toLocaleString()}`}
             onPress={() => handleClaim(false)}
             testID="offline-claim-1x"
-            disabled={claimAnim.value > 0}
+            disabled={isClaiming}
             accessibilityLabel="Claim normal rewards"
           />
 
@@ -150,7 +156,7 @@ export const OfflineModal = React.memo(function OfflineModal({
             size="lg"
             onPress={() => handleClaim(true)}
             testID="offline-claim-2x"
-            disabled={claimAnim.value > 0}
+            disabled={isClaiming}
             accessibilityLabel="Watch ad to claim double rewards"
           >
             <View style={styles.doubleButtonContent}>
