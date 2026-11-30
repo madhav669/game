@@ -13,6 +13,7 @@ import {
   CoreEntity,
   BossEntity,
   EnemyKind,
+  BuffKind,
   Vec2,
   GameConfig,
   DEFAULT_GAME_CONFIG,
@@ -62,18 +63,34 @@ export class GameLoop {
   private totalShardsEarned = 0;
   private turretAngle = -Math.PI / 2; // Point up initially
   private isFiring = false;
-  private autoFire = false;
+  private autoFire = true;
   private fireCooldown = 0;
   private touchX = 0;
   private touchY = 0;
   private hasTouch = false;
 
   // Upgrades (from meta)
-  private turretDamageMult = 1;
-  private fireRateMult = 1;
+  private metaDamageMult = 1;
+  private metaFireRateMult = 1;
   private coreHealthMult = 1;
+
+  // Run buff & boost modifiers
+  private buffDamageMult = 1;
+  private buffFireRateMult = 1;
+  private bulletSpeedMult = 1;
+  private bonusPierce = 0;
   private shardValueMult = 1;
   private shardMagnetMult = 1;
+  private adShardMultiplier = 1;
+  private scoreMult = 1;
+  private coreRegenRate = 0;
+  private spreadShot = false;
+  private multiShotCount = 0;
+  private explosiveRounds = false;
+  private chainLightning = false;
+  private enemySpeedMult = 1;
+  private empRadiusMult = 1;
+  private empCooldownMult = 1;
 
   // Overdrive
   private overdriveCooldown = 180; // 3 minutes in seconds
@@ -99,7 +116,7 @@ export class GameLoop {
   constructor(config: GameLoopConfig, callbacks: GameLoopCallbacks) {
     this.config = { ...DEFAULT_GAME_CONFIG, ...config };
     this.callbacks = callbacks;
-    this.waveManager = new WaveManager();
+    this.waveManager = new WaveManager(this.config);
 
     // Initialize core
     this.core = entityPool.getCore();
@@ -107,6 +124,58 @@ export class GameLoop {
   }
 
   // === Public API ===
+
+  setViewport(width: number, height: number): void {
+    if (width <= 0 || height <= 0) return;
+    this.config.screenWidth = width;
+    this.config.screenHeight = height;
+    this.waveManager.setViewport(width, height);
+    this.core.position.x = width / 2;
+    this.core.position.y = height / 2;
+  }
+
+  setShardMultiplier(mult: number): void {
+    this.adShardMultiplier = Math.max(0, mult);
+  }
+
+  restartRun(): void {
+    this.clearAllEntities();
+    this.resetRunModifiers();
+    this.currentWave = 1;
+    this.shardsThisRun = 0;
+    this.fireCooldown = 0;
+    this.waveTransitionTimer = 0;
+    this.empActive = false;
+    this.empRadius = 0;
+    this.empDuration = 0;
+    this.resetCore();
+    this.waveManager.startWave(1);
+    this.state = 'playing';
+    this.isRunning = true;
+    this.lastTimestamp = performance.now();
+    this.callbacks.onCoreDamaged(this.core.hp, this.core.maxHp);
+    this.callbacks.onCoreShieldChanged(this.core.shieldHp, this.core.maxShieldHp);
+    this.callbacks.onOverdriveStateChanged(false, 0);
+  }
+
+  restartCurrentWave(): void {
+    this.clearAllEntities();
+    this.core.hp = this.core.maxHp;
+    this.core.shieldHp = this.core.maxShieldHp;
+    this.fireCooldown = 0;
+    this.waveTransitionTimer = 0;
+    this.empActive = false;
+    this.empRadius = 0;
+    this.empDuration = 0;
+    const wave = Math.max(1, this.currentWave);
+    this.currentWave = wave;
+    this.waveManager.startWave(wave);
+    this.state = 'playing';
+    this.isRunning = true;
+    this.lastTimestamp = performance.now();
+    this.callbacks.onCoreDamaged(this.core.hp, this.core.maxHp);
+    this.callbacks.onCoreShieldChanged(this.core.shieldHp, this.core.maxShieldHp);
+  }
 
   /**
    * Trigger a screen shake effect
@@ -222,7 +291,7 @@ export class GameLoop {
     this.resolveCollisions();
 
     // Check wave completion
-    if (waveState === WaveState.COMPLETED) {
+    if (waveState === WaveState.COMPLETED && entityPool.getActiveEnemies().length === 0) {
       this.enterWaveTransition();
     }
 
@@ -235,10 +304,11 @@ export class GameLoop {
   private updateWaveTransition(dt: number): void {
     this.waveTransitionTimer -= dt;
     if (this.waveTransitionTimer <= 0) {
+      const clearedWave = this.currentWave;
       this.currentWave++;
       this.waveManager.startWave(this.currentWave);
       this.state = 'buffSelect';
-      this.callbacks.onBuffSelect(this.currentWave);
+      this.callbacks.onBuffSelect(clearedWave);
     }
   }
 
@@ -291,45 +361,133 @@ export class GameLoop {
     coreHealthLvl: number;
     offlineCapHours: number;
   }): void {
-    // Formula: base * (1 + level * 0.15) ^ level roughly
-    this.turretDamageMult = 1 + upgrades.turretDamageLvl * 0.2;
-    this.fireRateMult = 1 + upgrades.fireRateLvl * 0.15;
+    // Formula: base * (1 + level * 0.2 / 0.15 / 0.25)
+    this.metaDamageMult = 1 + upgrades.turretDamageLvl * 0.2;
+    this.metaFireRateMult = 1 + upgrades.fireRateLvl * 0.15;
     this.coreHealthMult = 1 + upgrades.coreHealthLvl * 0.25;
+
+    const prevMaxHp = this.core.maxHp || 1;
+    const wasFullHp = this.core.hp >= prevMaxHp;
+    const newMaxHp = Math.floor(this.config.coreBaseHp * this.coreHealthMult);
+    this.core.maxHp = newMaxHp;
+    this.core.hp = wasFullHp
+      ? newMaxHp
+      : Math.min(newMaxHp, Math.max(1, Math.floor((this.core.hp / prevMaxHp) * newMaxHp)));
+    this.callbacks.onCoreDamaged(this.core.hp, this.core.maxHp);
     // Offline cap handled in meta store
+  }
+
+  selectBuff(kind: BuffKind): void {
+    this.applyBuffEffect(kind);
+    this.state = 'playing';
+    this.lastTimestamp = performance.now();
   }
 
   applyBuff(buff: { type: string; value: number }): void {
     switch (buff.type) {
       case 'damage':
-        this.turretDamageMult *= (1 + buff.value);
-        break;
-      case 'fireRate':
-        this.fireRateMult *= (1 + buff.value);
+        this.buffDamageMult *= 1 + buff.value;
         break;
       case 'range':
-        // Handled in bullet spawn
+        // Handled via bullet speed
+        this.bulletSpeedMult *= 1 + buff.value;
         break;
       case 'pierce':
-        // Handled in bullet spawn
+        this.bonusPierce += Math.max(1, Math.floor(buff.value));
         break;
-      case 'shardValue':
-        this.shardValueMult *= (1 + buff.value);
-        break;
-      case 'shardMagnet':
-        this.shardMagnetMult *= (1 + buff.value);
-        break;
-      case 'coreRegen':
-        this.core.shieldRegenRate += buff.value;
-        break;
-      case 'maxHp':
-        this.core.maxHp = Math.floor(this.core.maxHp * (1 + buff.value));
-        this.core.hp = Math.min(this.core.hp + Math.floor(this.core.maxHp * buff.value), this.core.maxHp);
+      case 'maxHp': {
+        const addedHp = Math.floor(this.core.maxHp * buff.value);
+        this.core.maxHp += addedHp;
+        this.core.hp = Math.min(this.core.hp + addedHp, this.core.maxHp);
         this.callbacks.onCoreDamaged(this.core.hp, this.core.maxHp);
         break;
+      }
       case 'shield':
         this.core.maxShieldHp += buff.value;
         this.core.shieldHp = this.core.maxShieldHp;
         this.callbacks.onCoreShieldChanged(this.core.shieldHp, this.core.maxShieldHp);
+        break;
+      case 'fireRate':
+      case 'shardValue':
+      case 'shardMagnet':
+      case 'coreRegen':
+        this.applyBuffEffect(buff.type as BuffKind, buff.value);
+        break;
+      default:
+        this.applyBuffEffect(buff.type as BuffKind, buff.value);
+        break;
+    }
+  }
+
+  private applyBuffEffect(kind: BuffKind, customValue?: number): void {
+    switch (kind) {
+      case 'fireRate':
+        this.buffFireRateMult *= customValue !== undefined ? 1 + customValue : 1.25;
+        break;
+      case 'bulletDamage':
+        this.buffDamageMult *= customValue !== undefined ? 1 + customValue : 1.3;
+        break;
+      case 'bulletPierce':
+        this.bonusPierce += customValue !== undefined ? Math.max(1, Math.floor(customValue)) : 1;
+        break;
+      case 'bulletSpeed':
+        this.bulletSpeedMult *= customValue !== undefined ? 1 + customValue : 1.4;
+        break;
+      case 'spreadShot':
+        this.spreadShot = true;
+        break;
+      case 'multiShot':
+        this.multiShotCount += 1;
+        break;
+      case 'coreHP': {
+        const bonusHp = customValue ?? 50;
+        this.core.maxHp += bonusHp;
+        this.core.hp = Math.min(this.core.hp + bonusHp, this.core.maxHp);
+        this.callbacks.onCoreDamaged(this.core.hp, this.core.maxHp);
+        break;
+      }
+      case 'coreRegen':
+        this.coreRegenRate += customValue ?? 3;
+        break;
+      case 'shieldCapacity': {
+        const bonusShield = customValue ?? 100;
+        this.core.maxShieldHp += bonusShield;
+        this.core.shieldHp = Math.min(this.core.shieldHp + bonusShield, this.core.maxShieldHp);
+        this.callbacks.onCoreShieldChanged(this.core.shieldHp, this.core.maxShieldHp);
+        break;
+      }
+      case 'shieldRegen':
+        this.core.shieldRegenRate *= customValue !== undefined ? 1 + customValue : 1.5;
+        break;
+      case 'shardMagnet':
+        this.shardMagnetMult *= customValue !== undefined ? 1 + customValue : 2;
+        break;
+      case 'shardValue':
+        this.shardValueMult *= customValue !== undefined ? 1 + customValue : 1.5;
+        break;
+      case 'overdriveDuration':
+        this.overdriveDuration += customValue ?? 3;
+        break;
+      case 'overdriveCooldown':
+        this.overdriveCooldown = Math.max(15, this.overdriveCooldown * (customValue !== undefined ? 1 - customValue : 0.7));
+        break;
+      case 'empRadius':
+        this.empRadiusMult *= customValue !== undefined ? 1 + customValue : 1.5;
+        break;
+      case 'empCooldown':
+        this.empCooldownMult *= customValue !== undefined ? 1 - customValue : 0.75;
+        break;
+      case 'xpMultiplier':
+        this.scoreMult *= customValue !== undefined ? 1 + customValue : 1.25;
+        break;
+      case 'explosiveRounds':
+        this.explosiveRounds = true;
+        break;
+      case 'chainLightning':
+        this.chainLightning = true;
+        break;
+      case 'timeDilation':
+        this.enemySpeedMult *= 0.8;
         break;
     }
   }
@@ -361,7 +519,7 @@ export class GameLoop {
 
     // Trigger EMP
     this.empActive = true;
-    this.empMaxRadius = Math.max(this.config.screenWidth, this.config.screenHeight) * 1.5;
+    this.empMaxRadius = Math.max(this.config.screenWidth, this.config.screenHeight) * 1.5 * this.empRadiusMult;
     this.empRadius = 0;
     this.empDuration = 1.5;
 
@@ -372,6 +530,43 @@ export class GameLoop {
   }
 
   // === Internal Updates ===
+
+  private clearAllEntities(): void {
+    entityPool.clearAll();
+    while (entityPool.getActiveEnemies().length > 0) {
+      entityPool.despawnEnemy(entityPool.getActiveEnemies()[0]);
+    }
+    while (entityPool.getActiveBullets().length > 0) {
+      entityPool.despawnBullet(entityPool.getActiveBullets()[0]);
+    }
+    while (entityPool.getActiveShards().length > 0) {
+      entityPool.despawnShard(entityPool.getActiveShards()[0]);
+    }
+    while (entityPool.getActiveParticles().length > 0) {
+      entityPool.despawnParticle(entityPool.getActiveParticles()[0]);
+    }
+  }
+
+  private resetRunModifiers(): void {
+    this.buffDamageMult = 1;
+    this.buffFireRateMult = 1;
+    this.bulletSpeedMult = 1;
+    this.bonusPierce = 0;
+    this.shardValueMult = 1;
+    this.shardMagnetMult = 1;
+    this.adShardMultiplier = 1;
+    this.scoreMult = 1;
+    this.coreRegenRate = 0;
+    this.spreadShot = false;
+    this.multiShotCount = 0;
+    this.explosiveRounds = false;
+    this.chainLightning = false;
+    this.enemySpeedMult = 1;
+    this.empRadiusMult = 1;
+    this.empCooldownMult = 1;
+    this.overdriveCooldown = 180;
+    this.overdriveDuration = 60;
+  }
 
   private resetCore(): void {
     const cx = this.config.screenWidth / 2;
@@ -396,13 +591,31 @@ export class GameLoop {
 
   private updateTurret(dt: number): void {
     // Fire rate with upgrades and overdrive
-    let fireRate = this.config.turretBaseFireRate * this.fireRateMult;
+    let fireRate = this.config.turretBaseFireRate * this.metaFireRateMult * this.buffFireRateMult;
     if (this.core.overdriveActive) fireRate *= 3;
 
     const fireInterval = 1 / fireRate;
     this.fireCooldown -= dt;
 
-    const shouldFire = this.isFiring || (this.autoFire && this.hasTouch);
+    let shouldFire = false;
+
+    if (this.hasTouch) {
+      const dx = this.touchX - this.core.position.x;
+      const dy = this.touchY - this.core.position.y;
+      this.turretAngle = Math.atan2(dy, dx);
+      shouldFire = true;
+    } else if (this.autoFire) {
+      const nearest = this.findNearestEnemy();
+      if (nearest) {
+        this.turretAngle = Math.atan2(
+          nearest.position.y - this.core.position.y,
+          nearest.position.x - this.core.position.x
+        );
+        shouldFire = true;
+      }
+    } else {
+      shouldFire = this.isFiring;
+    }
 
     if (shouldFire && this.fireCooldown <= 0) {
       this.fireBullet();
@@ -410,32 +623,63 @@ export class GameLoop {
     }
   }
 
+  private findNearestEnemy(): EnemyEntity | null {
+    const enemies = entityPool.getActiveEnemies();
+    const cx = this.core.position.x;
+    const cy = this.core.position.y;
+    let nearest: EnemyEntity | null = null;
+    let minDistSq = Infinity;
+
+    for (let i = 0; i < enemies.length; i++) {
+      const enemy = enemies[i];
+      if (!enemy.active) continue;
+      const dx = enemy.position.x - cx;
+      const dy = enemy.position.y - cy;
+      const distSq = dx * dx + dy * dy;
+      if (distSq < minDistSq) {
+        minDistSq = distSq;
+        nearest = enemy;
+      }
+    }
+
+    return nearest;
+  }
+
   private fireBullet(): void {
-    const bulletSpeed = this.config.bulletBaseSpeed;
-    const damage = Math.floor(this.config.turretBaseDamage * this.turretDamageMult);
-    const pierce = this.config.bulletBasePierce;
+    const bulletSpeed = this.config.bulletBaseSpeed * this.bulletSpeedMult;
+    const damage = Math.floor(this.config.turretBaseDamage * this.metaDamageMult * this.buffDamageMult);
+    const pierce = this.config.bulletBasePierce + this.bonusPierce;
     const color = this.core.overdriveActive ? '#FFB800' : '#00F0FF';
 
-    // Spawn from core edge
-    const spawnX = this.core.position.x + Math.cos(this.turretAngle) * (this.core.radius + 10);
-    const spawnY = this.core.position.y + Math.sin(this.turretAngle) * (this.core.radius + 10);
+    const baseAngles = this.spreadShot ? [-0.18, 0, 0.18] : [0];
+    const totalPerAngle = 1 + this.multiShotCount;
 
-    entityPool.spawnBullet(
-      spawnX,
-      spawnY,
-      this.turretAngle,
-      bulletSpeed,
-      damage,
-      pierce,
-      color,
-      true
-    );
+    for (let a = 0; a < baseAngles.length; a++) {
+      for (let m = 0; m < totalPerAngle; m++) {
+        const multiOffset = totalPerAngle > 1 ? (m - (totalPerAngle - 1) / 2) * 0.06 : 0;
+        const angle = this.turretAngle + baseAngles[a] + multiOffset;
+        const spawnX = this.core.position.x + Math.cos(angle) * (this.core.radius + 10);
+        const spawnY = this.core.position.y + Math.sin(angle) * (this.core.radius + 10);
+
+        entityPool.spawnBullet(
+          spawnX,
+          spawnY,
+          angle,
+          bulletSpeed,
+          damage,
+          pierce,
+          color,
+          true
+        );
+      }
+    }
   }
 
   private updateEnemies(dt: number): void {
     const enemies = entityPool.getActiveEnemies();
     const cx = this.core.position.x;
     const cy = this.core.position.y;
+    const moveDt = dt * this.enemySpeedMult;
 
     for (let i = 0; i < enemies.length; i++) {
       const enemy = enemies[i];
@@ -447,11 +691,11 @@ export class GameLoop {
       enemy.trailPositions[enemy.trailHead].y = enemy.position.y;
 
       // Behavior based on kind
-      this.updateEnemyBehavior(enemy, dt, cx, cy);
+      this.updateEnemyBehavior(enemy, moveDt, cx, cy);
 
       // Move
-      enemy.position.x += enemy.velocity.x * dt;
-      enemy.position.y += enemy.velocity.y * dt;
+      enemy.position.x += enemy.velocity.x * moveDt;
+      enemy.position.y += enemy.velocity.y * moveDt;
 
       // Check core collision
       const dx = enemy.position.x - cx;
@@ -469,8 +713,11 @@ export class GameLoop {
         enemy.position.y < -margin ||
         enemy.position.y > this.config.screenHeight + margin
       ) {
-        // Enemy escaped - could damage core or just despawn
+        if (enemy.kind !== 'boss') {
+          this.waveManager.registerEnemyKilled();
+        }
         entityPool.despawnEnemy(enemy);
+        i--;
       }
     }
   }
@@ -664,7 +911,8 @@ export class GameLoop {
 
       bullet.position.x += bullet.velocity.x * dt;
       bullet.position.y += bullet.velocity.y * dt;
-      bullet.trailLength = Math.min(bullet.trailLength + dt * bulletSpeed, 30);
+      const speed = Math.hypot(bullet.velocity.x, bullet.velocity.y);
+      bullet.trailLength = Math.min(bullet.trailLength + dt * speed, 30);
 
       // Bounds check
       if (
@@ -674,6 +922,7 @@ export class GameLoop {
         bullet.position.y > this.config.screenHeight + 50
       ) {
         entityPool.despawnBullet(bullet);
+        i--;
       }
     }
   }
@@ -754,6 +1003,12 @@ export class GameLoop {
   }
 
   private updateCore(dt: number): void {
+    // Core HP regen (from buff)
+    if (this.coreRegenRate > 0 && this.core.hp > 0 && this.core.hp < this.core.maxHp) {
+      this.core.hp = Math.min(this.core.maxHp, this.core.hp + this.coreRegenRate * dt);
+      this.callbacks.onCoreDamaged(this.core.hp, this.core.maxHp);
+    }
+
     // Shield regen
     if (this.core.shieldHp < this.core.maxShieldHp) {
       const now = Date.now() / 1000;
@@ -794,14 +1049,14 @@ export class GameLoop {
     const bullets = entityPool.getActiveBullets();
     const enemies = entityPool.getActiveEnemies();
 
-    // Bullet vs Enemy (broad phase: spatial hash could be added for optimization)
-    for (let bi = 0; bi < bullets.length; bi++) {
+    // Bullet vs Enemy (iterate backwards so swap-pop despawns don't skip elements)
+    for (let bi = bullets.length - 1; bi >= 0; bi--) {
       const bullet = bullets[bi];
-      if (!bullet.active || !bullet.isPlayerBullet) continue;
+      if (!bullet || !bullet.active || !bullet.isPlayerBullet) continue;
 
-      for (let ei = 0; ei < enemies.length; ei++) {
+      for (let ei = enemies.length - 1; ei >= 0; ei--) {
         const enemy = enemies[ei];
-        if (!enemy.active) continue;
+        if (!enemy || !enemy.active) continue;
 
         // Phantom invulnerability check
         if (enemy.kind === 'phantom' && enemy.glowIntensity < 0.5) continue;
@@ -821,9 +1076,9 @@ export class GameLoop {
     if (this.empActive && this.empRadius > 0) {
       const cx = this.core.position.x;
       const cy = this.core.position.y;
-      for (let ei = 0; ei < enemies.length; ei++) {
+      for (let ei = enemies.length - 1; ei >= 0; ei--) {
         const enemy = enemies[ei];
-        if (!enemy.active) continue;
+        if (!enemy || !enemy.active) continue;
         const dx = enemy.position.x - cx;
         const dy = enemy.position.y - cy;
         const dist = Math.hypot(dx, dy);
@@ -840,8 +1095,64 @@ export class GameLoop {
   }
 
   private bulletHitEnemy(bullet: BulletEntity, enemy: EnemyEntity, dx: number, dy: number, dist: number): void {
+    const hitX = enemy.position.x;
+    const hitY = enemy.position.y;
+
     // Damage enemy
-    const killed = this.damageEnemy(enemy, bullet.damage, true);
+    this.damageEnemy(enemy, bullet.damage, true);
+
+    // Explosive rounds AoE
+    if (this.explosiveRounds) {
+      const aoeRadius = 70;
+      const aoeDamage = Math.max(1, Math.floor(bullet.damage * 0.5));
+      const enemies = entityPool.getActiveEnemies();
+      for (let i = enemies.length - 1; i >= 0; i--) {
+        const other = enemies[i];
+        if (!other.active || other === enemy) continue;
+        const edx = other.position.x - hitX;
+        const edy = other.position.y - hitY;
+        if (edx * edx + edy * edy <= aoeRadius * aoeRadius) {
+          this.damageEnemy(other, aoeDamage, false);
+        }
+      }
+      entityPool.spawnParticle('explosion', hitX, hitY, {
+        count: 8,
+        speed: 120,
+        size: 4,
+        life: 250,
+        color: '#FF4A8D',
+      });
+    }
+
+    // Chain lightning to nearest active enemy
+    if (this.chainLightning) {
+      const chainRangeSq = 140 * 140;
+      const enemies = entityPool.getActiveEnemies();
+      let chainTarget: EnemyEntity | null = null;
+      let minDistSq = chainRangeSq;
+      for (let i = 0; i < enemies.length; i++) {
+        const other = enemies[i];
+        if (!other.active || other === enemy) continue;
+        const cdx = other.position.x - hitX;
+        const cdy = other.position.y - hitY;
+        const d2 = cdx * cdx + cdy * cdy;
+        if (d2 < minDistSq) {
+          minDistSq = d2;
+          chainTarget = other;
+        }
+      }
+      if (chainTarget) {
+        const chainDamage = Math.max(1, Math.floor(bullet.damage * 0.5));
+        this.damageEnemy(chainTarget, chainDamage, false);
+        entityPool.spawnParticle('spark', chainTarget.position.x, chainTarget.position.y, {
+          count: 4,
+          speed: 90,
+          size: 3,
+          life: 180,
+          color: '#00F0FF',
+        });
+      }
+    }
 
     // Pierce logic
     bullet.pierce--;
@@ -857,7 +1168,7 @@ export class GameLoop {
     }
 
     // Hit particles
-    entityPool.spawnParticle('spark', enemy.position.x, enemy.position.y, {
+    entityPool.spawnParticle('spark', hitX, hitY, {
       count: 5,
       speed: 100,
       size: 3,
@@ -880,10 +1191,14 @@ export class GameLoop {
     return false;
   }
 
-  private killEnemy(enemy: EnemyEntity, showNumbers: boolean): void {
+  private killEnemy(enemy: EnemyEntity, _showNumbers: boolean): void {
     // Score & shards
-    this.shardsThisRun += enemy.scoreValue;
-    const shardValue = Math.floor(enemy.scoreValue * this.shardValueMult);
+    this.shardsThisRun += Math.floor(enemy.scoreValue * this.scoreMult * this.adShardMultiplier);
+    const shardValue = Math.max(1, Math.floor(enemy.scoreValue * this.shardValueMult * this.adShardMultiplier));
+
+    if (enemy.kind !== 'boss') {
+      this.waveManager.registerEnemyKilled();
+    }
 
     // Drop shard
     if (Math.random() < enemy.shardDropChance) {
@@ -982,7 +1297,7 @@ export class GameLoop {
   }
 
   private collectShard(shard: ShardEntity): void {
-    const value = Math.floor(shard.value * this.shardValueMult);
+    const value = Math.max(1, Math.floor(shard.value * this.shardValueMult * this.adShardMultiplier));
     this.shardsThisRun += value;
     this.totalShardsEarned += value;
     this.callbacks.onShardCollected(value);
@@ -1075,9 +1390,6 @@ export class GameLoop {
   // Cleanup
   destroy(): void {
     this.stop();
-    entityPool.clearAll();
+    this.clearAllEntities();
   }
 }
-
-// Need bulletSpeed for trail
-const bulletSpeed = 600;

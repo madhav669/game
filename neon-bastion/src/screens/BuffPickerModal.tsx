@@ -5,7 +5,7 @@
 
 import React, { useMemo, useEffect } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Dimensions } from 'react-native';
-import { useSharedValue, useAnimatedStyle, withTiming, withSpring } from 'react-native-reanimated';
+import Animated, { useSharedValue, useAnimatedStyle, withTiming, withSpring } from 'react-native-reanimated';
 import { Colors, Typography, Spacing, BorderRadius, Shadow, ZIndex } from '../constants/theme';
 import { BuffKind } from '../engine/types';
 
@@ -63,8 +63,6 @@ export const BuffPickerModal = React.memo(function BuffPickerModal({
   onClose,
   testID = 'buff-picker-modal',
 }: BuffPickerModalProps) {
-  if (!visible) return null;
-
   // Generate 3 random buffs
   const buffOptions = useMemo(() => {
     const allBuffs = Object.keys(BUFFS) as BuffKind[];
@@ -73,11 +71,10 @@ export const BuffPickerModal = React.memo(function BuffPickerModal({
   }, [wave]);
 
   // Animation shared values
-  const cardAnimations = useMemo(() => [
-    useSharedValue(0),
-    useSharedValue(0),
-    useSharedValue(0),
-  ], []);
+  const anim0 = useSharedValue(0);
+  const anim1 = useSharedValue(0);
+  const anim2 = useSharedValue(0);
+  const cardAnimations = useMemo(() => [anim0, anim1, anim2], [anim0, anim1, anim2]);
 
   const overlayOpacity = useSharedValue(0);
   const titleAnim = useSharedValue(0);
@@ -88,8 +85,14 @@ export const BuffPickerModal = React.memo(function BuffPickerModal({
       overlayOpacity.value = withTiming(1, { duration: 200 });
       titleAnim.value = withSpring(1, { damping: 15, stiffness: 120 });
 
-      cardAnimations.forEach((anim, index) => {
-        anim.value = withTiming(1, { duration: 300, easing: (t) => t * (2 - t) }, () => {}); // spring-like
+      cardAnimations.forEach((anim) => {
+        anim.value = withTiming(1, { duration: 300 });
+      });
+    } else {
+      overlayOpacity.value = 0;
+      titleAnim.value = 0;
+      cardAnimations.forEach((anim) => {
+        anim.value = 0;
       });
     }
   }, [visible]);
@@ -109,16 +112,19 @@ export const BuffPickerModal = React.memo(function BuffPickerModal({
     }, 180);
   };
 
-  const cardAnimatedStyle = (index: number) => {
-    const style = useAnimatedStyle(() => {
-      const scale = cardAnimations[index].value;
-      return {
-        transform: [{ scale: scale }, { translateY: (1 - scale) * 50 }],
-        opacity: scale,
-      };
-    });
-    return style as any;
-  };
+  const cardStyle0 = useAnimatedStyle(() => ({
+    transform: [{ scale: anim0.value }, { translateY: (1 - anim0.value) * 50 }],
+    opacity: anim0.value,
+  })) as any;
+  const cardStyle1 = useAnimatedStyle(() => ({
+    transform: [{ scale: anim1.value }, { translateY: (1 - anim1.value) * 50 }],
+    opacity: anim1.value,
+  })) as any;
+  const cardStyle2 = useAnimatedStyle(() => ({
+    transform: [{ scale: anim2.value }, { translateY: (1 - anim2.value) * 50 }],
+    opacity: anim2.value,
+  })) as any;
+  const cardAnimatedStyle = (index: number) => [cardStyle0, cardStyle1, cardStyle2][index];
 
   const titleAnimatedStyle = useAnimatedStyle(() => ({
     opacity: titleAnim.value,
@@ -128,6 +134,8 @@ export const BuffPickerModal = React.memo(function BuffPickerModal({
   const overlayAnimatedStyle = useAnimatedStyle(() => ({
     opacity: overlayOpacity.value,
   })) as any;
+
+  if (!visible) return null;
 
   const getRarityGlow = (rarity: string) => {
     const color = RARITY_COLORS[rarity as keyof typeof RARITY_COLORS];
@@ -168,7 +176,7 @@ export const BuffPickerModal = React.memo(function BuffPickerModal({
             const rarityColor = RARITY_COLORS[buff.rarity];
 
             return (
-              <View key={buffKind} style={cardAnimatedStyle(index)} pointerEvents="box-none">
+              <Animated.View key={buffKind} style={[styles.cardWrapper, cardAnimatedStyle(index)]} pointerEvents="box-none">
                 <TouchableOpacity
                   style={styles.buffCard}
                   onPress={() => handlePress(buffKind, index)}
@@ -185,24 +193,21 @@ export const BuffPickerModal = React.memo(function BuffPickerModal({
 
                   {/* Card content */}
                   <View style={styles.cardContent} pointerEvents="box-none">
-                    {/* Icon */}
                     <Text style={styles.buffIcon} testID={`buff-icon-${index}`}>
                       {buff.icon}
                     </Text>
 
-                    {/* Name */}
-                    <Text style={[Typography.headlineSm, { color: Colors.onSurface }, styles.buffName]} testID={`buff-name-${index}`}>
-                      {buff.name}
-                    </Text>
+                    <View style={styles.cardTextCol}>
+                      <Text style={[Typography.headlineSm, { color: Colors.onSurface }, styles.buffName]} testID={`buff-name-${index}`}>
+                        {buff.name}
+                      </Text>
+                      <Text style={[Typography.bodySm, { color: Colors.onSurfaceVariant }, styles.buffDesc]} testID={`buff-desc-${index}`}>
+                        {buff.description}
+                      </Text>
+                    </View>
 
-                    {/* Description */}
-                    <Text style={[Typography.bodySm, { color: Colors.onSurfaceVariant }, styles.buffDesc]} testID={`buff-desc-${index}`}>
-                      {buff.description}
-                    </Text>
-
-                    {/* Rarity badge */}
                     <View style={[styles.rarityBadge, { backgroundColor: rarityColor }]} testID={`buff-rarity-${index}`}>
-                      <Text style={[Typography.labelSm, { color: Colors.background }]} testID={`buff-rarity-text-${index}`}>
+                      <Text style={[Typography.labelSm, { color: Colors.background, fontWeight: '700' }]} testID={`buff-rarity-text-${index}`}>
                         {buff.rarity.toUpperCase()}
                       </Text>
                     </View>
@@ -211,7 +216,7 @@ export const BuffPickerModal = React.memo(function BuffPickerModal({
                   {/* Neon accent line */}
                   <View style={[styles.accentLine, { backgroundColor: rarityColor }]} testID={`buff-accent-${index}`} pointerEvents="box-none" />
                 </TouchableOpacity>
-              </View>
+              </Animated.View>
             );
           })}
         </View>
@@ -272,19 +277,20 @@ const styles = StyleSheet.create({
     marginBottom: Spacing.lg,
   },
   cardsContainer: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+    flexDirection: 'column',
     gap: Spacing.md,
     marginBottom: Spacing.lg,
   },
+  cardWrapper: {
+    width: '100%',
+  },
   buffCard: {
-    flex: 1,
+    width: '100%',
     backgroundColor: Colors.surfaceContainer,
     borderRadius: BorderRadius.lg,
     borderWidth: 1,
     borderColor: Colors.borderNeon,
-    padding: Spacing.lg,
-    paddingBottom: Spacing.xl,
+    padding: Spacing.md,
     ...Shadow.glass,
     position: 'relative',
     overflow: 'hidden',
@@ -300,27 +306,30 @@ const styles = StyleSheet.create({
     pointerEvents: 'none',
   },
   cardContent: {
+    flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.md,
     zIndex: 1,
   },
+  cardTextCol: {
+    flex: 1,
+  },
   buffIcon: {
-    fontSize: 40,
+    fontSize: 30,
     textAlign: 'center',
+    width: 40,
   },
   buffName: {
-    textAlign: 'center',
-    width: '100%',
+    textAlign: 'left',
   },
   buffDesc: {
-    textAlign: 'center',
-    width: '100%',
+    textAlign: 'left',
+    marginTop: 2,
   },
   rarityBadge: {
-    paddingHorizontal: Spacing.md,
+    paddingHorizontal: Spacing.sm,
     paddingVertical: Spacing.xs,
     borderRadius: BorderRadius.full,
-    marginTop: Spacing.sm,
   },
   accentLine: {
     position: 'absolute',

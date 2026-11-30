@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { View, StyleSheet } from 'react-native';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { View, StyleSheet, Platform } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { BottomNav } from './src/components/BottomNav';
 import { BattleScreen } from './src/screens/BattleScreen';
@@ -7,46 +7,124 @@ import { LabScreen } from './src/screens/LabScreen';
 import { VaultScreen } from './src/screens/VaultScreen';
 import { ShopScreen } from './src/screens/ShopScreen';
 import { GameLoop, GameLoopConfig } from './src/engine/GameLoop';
-import { entityPool } from './src/engine/EntityPool';
+import { initializeAdService, showRewardedAd } from './src/services/AdService';
+import { useMetaStore } from './src/store/useMetaStore';
+import { logEvent } from './src/services/AnalyticsService';
+
+type TabKey = 'battle' | 'lab' | 'vault' | 'shop';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'battle' | 'lab' | 'vault' | 'shop'>('battle');
+  const [activeTab, setActiveTab] = useState<TabKey>('battle');
   const [gameLoop, setGameLoop] = useState<GameLoop | null>(null);
+  const [adBoostAvailable, setAdBoostAvailable] = useState(true);
+  const pausedByTabRef = useRef(false);
+  const adBoostWavesLeftRef = useRef(0);
 
-  // Initialize game loop once
+  // Initialize services and game loop once
   useEffect(() => {
-    const loop = new GameLoop({ fpsMode: 'adaptive' } as GameLoopConfig, {
-      onWaveComplete: (wave, shardsEarned) => {
-        // Handle wave complete
-      },
-      onGameOver: (finalWave, totalShards) => {
-        setActiveTab('battle');
-      },
-      onShardCollected: (value) => {},
-      onCoreDamaged: (hp, maxHp) => {},
-      onCoreShieldChanged: (shield, maxShield) => {},
-      onOverdriveStateChanged: (active, cooldownRemaining) => {},
-      onBuffSelect: (wave) => {},
-      onScreenShake: (intensity, duration) => {},
-      onSpawnParticles: (kind, x, y, count, color) => {},
-    });
+    initializeAdService();
+    const loop = new GameLoop(
+      { fpsMode: useMetaStore.getState().settings.fpsMode } as GameLoopConfig,
+      {
+        onWaveComplete: (wave, shardsEarned) => {
+          const currentState = loop.getState();
+          if (currentState === 'playing' && wave === 1 && shardsEarned === 0) {
+            adBoostWavesLeftRef.current = 0;
+            loop.setShardMultiplier(1);
+            setAdBoostAvailable(true);
+            return;
+          }
+
+          if (currentState === 'waveTransition') {
+            logEvent('wave_clear', {
+              wave,
+              shardsEarned,
+              platform: Platform.OS,
+            });
+            if (wave > 0 && wave % 10 === 0) {
+              useMetaStore.getState().addCrate('rare');
+            }
+            if (adBoostWavesLeftRef.current > 0) {
+              adBoostWavesLeftRef.current -= 1;
+              if (adBoostWavesLeftRef.current <= 0) {
+                loop.setShardMultiplier(1);
+                setAdBoostAvailable(true);
+              }
+            }
+          }
+        },
+        onGameOver: (finalWave, totalShards) => {
+          adBoostWavesLeftRef.current = 0;
+          loop.setShardMultiplier(1);
+          setAdBoostAvailable(true);
+          logEvent('game_over', {
+            wave: finalWave,
+            shards: totalShards,
+            platform: Platform.OS,
+          });
+        },
+        onShardCollected: () => {},
+        onCoreDamaged: () => {},
+        onCoreShieldChanged: () => {},
+        onOverdriveStateChanged: () => {},
+        onBuffSelect: () => {},
+        onScreenShake: () => {},
+        onSpawnParticles: () => {},
+      }
+    );
     setGameLoop(loop);
     return () => {
       loop.destroy();
     };
   }, []);
 
+  const handleTabChange = useCallback(
+    (tab: TabKey) => {
+      if (tab === activeTab) return;
+
+      if (gameLoop) {
+        if (activeTab === 'battle' && tab !== 'battle') {
+          if (gameLoop.getState() === 'playing') {
+            gameLoop.pause();
+            pausedByTabRef.current = true;
+          }
+        } else if (tab === 'battle') {
+          gameLoop.applyUpgrades(useMetaStore.getState().upgrades);
+          if (pausedByTabRef.current) {
+            pausedByTabRef.current = false;
+            gameLoop.resume();
+          }
+        }
+      }
+
+      setActiveTab(tab);
+    },
+    [activeTab, gameLoop]
+  );
+
+  const handleAdBoost = useCallback(() => {
+    if (!adBoostAvailable || !gameLoop) return;
+    showRewardedAd(() => {
+      gameLoop.setShardMultiplier(1.5);
+      adBoostWavesLeftRef.current = 3;
+      setAdBoostAvailable(false);
+    });
+  }, [adBoostAvailable, gameLoop]);
+
+  const handleQuitToHub = useCallback(() => {
+    adBoostWavesLeftRef.current = 0;
+    gameLoop?.setShardMultiplier(1);
+    setAdBoostAvailable(true);
+    handleTabChange('lab');
+  }, [gameLoop, handleTabChange]);
+
   const screens = {
     battle: gameLoop ? (
       <BattleScreen
         gameLoop={gameLoop}
-        onPause={() => setActiveTab('battle')}
-        onGameOver={(wave, shards) => {
-          setActiveTab('battle');
-        }}
-        onBuffSelect={(wave) => {}}
-        onAdBoost={() => {}}
-        adBoostAvailable={false}
+        onQuitToHub={handleQuitToHub}
+        onAdBoost={handleAdBoost}
+        adBoostAvailable={adBoostAvailable}
       />
     ) : null,
     lab: <LabScreen />,
@@ -54,13 +132,11 @@ export default function App() {
     shop: <ShopScreen />,
   };
 
-  const onTabChange = (tab: 'battle' | 'lab' | 'vault' | 'shop') => setActiveTab(tab);
-
   return (
     <GestureHandlerRootView style={styles.container}>
       <View style={styles.container}>
-        {screens[activeTab]}
-        {activeTab === 'battle' && <BottomNav activeTab={activeTab} onTabChange={onTabChange} />}
+        <View style={styles.screenContainer}>{screens[activeTab]}</View>
+        <BottomNav activeTab={activeTab} onTabChange={handleTabChange} />
       </View>
     </GestureHandlerRootView>
   );
@@ -70,5 +146,8 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#0B0E14',
+  },
+  screenContainer: {
+    flex: 1,
   },
 });

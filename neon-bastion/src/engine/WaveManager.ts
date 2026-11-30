@@ -35,7 +35,7 @@ interface WaveData {
 export class WaveManager {
   private config: GameConfig;
   private currentWaveData: WaveData | null = null;
-  private waveStartTime = 0;
+  private waveElapsedTime = 0;
   private spawnIndex = 0;
   private enemiesSpawned = 0;
   private enemiesKilled = 0;
@@ -78,7 +78,10 @@ export class WaveManager {
 
       for (let i = 0; i < enemyCount; i++) {
         const kind = enemyTypes[Math.floor(Math.random() * enemyTypes.length)];
-        const time = i * spawnInterval + Math.random() * (spawnInterval * 0.3);
+        const time =
+          i === 0
+            ? 0.2
+            : 0.2 + i * spawnInterval + Math.random() * (spawnInterval * 0.3);
         schedule.push(this.generateEnemyConfig(kind, wave, time));
       }
     }
@@ -271,32 +274,46 @@ export class WaveManager {
 
   // === Public API ===
 
+  setViewport(width: number, height: number): void {
+    if (width <= 0 || height <= 0) return;
+    if (this.config.screenWidth === width && this.config.screenHeight === height) return;
+
+    this.config.screenWidth = width;
+    this.config.screenHeight = height;
+    this.waveCache.clear();
+    this.precomputeWaves();
+
+    if (this.currentWave > 0) {
+      this.currentWaveData =
+        this.waveCache.get(((this.currentWave - 1) % 100) + 1) ||
+        this.generateWaveData(this.currentWave);
+      this.spawnIndex = Math.min(this.spawnIndex, this.currentWaveData.schedule.length);
+    }
+  }
+
   startWave(wave: number): void {
     this.currentWave = wave;
     this.currentWaveData = this.waveCache.get(((wave - 1) % 100) + 1) || this.generateWaveData(wave);
-    this.waveStartTime = performance.now() / 1000;
+    this.waveElapsedTime = 0;
     this.spawnIndex = 0;
     this.enemiesSpawned = 0;
     this.enemiesKilled = 0;
   }
 
-  update(dt: number, currentWave: number): WaveState {
+  update(dt: number, _currentWave: number): WaveState {
     if (!this.currentWaveData) return WaveState.COMPLETED;
 
-    const currentTime = (performance.now() / 1000) - this.waveStartTime;
+    this.waveElapsedTime += dt;
+    return this.getWaveState();
+  }
 
-    // Spawn pending enemies
-    while (
-      this.spawnIndex < this.currentWaveData.schedule.length &&
-      this.currentWaveData.schedule[this.spawnIndex].time <= currentTime
+  private getWaveState(): WaveState {
+    if (!this.currentWaveData) return WaveState.COMPLETED;
+
+    if (
+      this.enemiesKilled >= this.currentWaveData.totalEnemies &&
+      this.spawnIndex >= this.currentWaveData.schedule.length
     ) {
-      this.spawnIndex++;
-      this.enemiesSpawned++;
-    }
-
-    // Check wave completion
-    if (this.enemiesKilled >= this.currentWaveData.totalEnemies &&
-        this.spawnIndex >= this.currentWaveData.schedule.length) {
       return WaveState.COMPLETED;
     }
 
@@ -311,11 +328,10 @@ export class WaveManager {
     if (!this.currentWaveData) return [];
 
     const spawns: SpawnScheduleEntry[] = [];
-    const currentTime = (performance.now() / 1000) - this.waveStartTime;
 
     while (
       this.spawnIndex < this.currentWaveData.schedule.length &&
-      this.currentWaveData.schedule[this.spawnIndex].time <= currentTime
+      this.currentWaveData.schedule[this.spawnIndex].time <= this.waveElapsedTime
     ) {
       spawns.push(this.currentWaveData.schedule[this.spawnIndex]);
       this.spawnIndex++;
@@ -360,7 +376,7 @@ export class WaveManager {
       totalEnemies: this.currentWaveData?.totalEnemies ?? 0,
       spawned: this.enemiesSpawned,
       killed: this.enemiesKilled,
-      state: this.update(0, this.currentWave),
+      state: this.getWaveState(),
     };
   }
 }

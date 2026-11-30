@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, SafeAreaView, ScrollView, Animated } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, SafeAreaView, ScrollView, Animated, Platform, StatusBar } from 'react-native';
 import { Canvas, Path, Skia } from '@shopify/react-native-skia';
-import { useSharedValue, useAnimatedStyle, withTiming, withSpring, useDerivedValue, interpolate } from 'react-native-reanimated';
+import Reanimated, { useSharedValue, useAnimatedStyle, withTiming, withSpring, useDerivedValue, interpolate, Easing } from 'react-native-reanimated';
 import { Colors, Spacing, BorderRadius, Typography, Shadow } from '../constants/theme';
 import { useMetaStore } from '../store/useMetaStore';
 import { getCrateDuration, getCrateRewards, formatCountdown, formatDuration } from '../services/TimeService';
@@ -680,8 +680,8 @@ const Particle = React.memo(function Particle({ index, color }: { index: number;
   const scale = useSharedValue(0.5);
 
   React.useEffect(() => {
-    translateX.value = withTiming(Math.cos(angle) * distance, { duration: 800, easing: (t) => 1 - Math.pow(1 - t, 3) });
-    translateY.value = withTiming(Math.sin(angle) * distance, { duration: 800, easing: (t) => 1 - Math.pow(1 - t, 3) });
+    translateX.value = withTiming(Math.cos(angle) * distance, { duration: 800, easing: Easing.out(Easing.cubic) });
+    translateY.value = withTiming(Math.sin(angle) * distance, { duration: 800, easing: Easing.out(Easing.cubic) });
     opacity.value = withTiming(0, { duration: 800, delay: 200 } as any);
     scale.value = withTiming(1, { duration: 400 });
   }, []);
@@ -696,7 +696,7 @@ const Particle = React.memo(function Particle({ index, color }: { index: number;
   }));
 
   return (
-    <Animated.View style={[styles.particle, animatedStyle as any]}>
+    <Reanimated.View style={[styles.particle, animatedStyle as any]}>
       <Canvas style={{ width: 8, height: 8 }}>
         <Path
           path={(() => {
@@ -709,7 +709,7 @@ const Particle = React.memo(function Particle({ index, color }: { index: number;
           style="fill"
         />
       </Canvas>
-    </Animated.View>
+    </Reanimated.View>
   );
 });
 
@@ -718,7 +718,7 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: Colors.bg,
     paddingHorizontal: Spacing.md,
-    paddingTop: Spacing.md,
+    paddingTop: Spacing.md + (Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) : 0),
   },
   header: {
     flexDirection: 'row',

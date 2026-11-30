@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, TouchableOpacity, StyleSheet, Text, Image } from 'react-native';
+import { View, TouchableOpacity, StyleSheet, Text, Platform } from 'react-native';
 import { useMetaStore } from '../store/useMetaStore';
 
 type TabKey = 'battle' | 'lab' | 'vault' | 'shop';
@@ -75,8 +75,8 @@ export const BottomNav = React.memo(function BottomNav({
             accessibilityRole="tab"
             accessibilityState={{ selected: activeTab === tab }}
           >
-            <View style={styles.tabIcon} />
-            <Text style={styles.tabLabel}>{TAB_LABELS[tab]}</Text>
+            {TAB_ICONS[tab]}
+            <Text style={[styles.tabLabel, activeTab === tab && styles.tabLabelActive]}>{TAB_LABELS[tab]}</Text>
           </TouchableOpacity>
         ))}
       </View>
@@ -86,8 +86,11 @@ export const BottomNav = React.memo(function BottomNav({
 
 const styles = StyleSheet.create({
   container: {
-    flex: 1,
     backgroundColor: '#141923',
+    paddingTop: 8,
+    paddingBottom: Platform.OS === 'android' ? 48 : 16,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(0, 240, 255, 0.15)',
   },
   currencyRow: {
     flexDirection: 'row',
@@ -135,5 +138,9 @@ const styles = StyleSheet.create({
     fontSize: 11,
     textTransform: 'uppercase',
     color: '#849495',
+  },
+  tabLabelActive: {
+    color: '#00F0FF',
+    fontWeight: 'bold',
   },
 });

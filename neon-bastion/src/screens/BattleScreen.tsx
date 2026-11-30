@@ -3,21 +3,19 @@
  * Fullscreen Skia canvas + HUD overlay + Skill buttons + Ad Boost
  */
 
-import React, { useEffect, useRef, useCallback, useMemo, useState } from 'react';
-import { View, Text, StyleSheet, Dimensions, Platform, TouchableOpacity, AppState } from 'react-native';
-import { useSharedValue, useAnimatedStyle, withTiming, runOnJS, withSpring } from 'react-native-reanimated';
-import { Canvas } from '@shopify/react-native-skia';
-import { PanGestureHandler, GestureHandlerRootView } from 'react-native-gesture-handler';
-import type { PanGestureHandlerGestureEvent } from 'react-native-gesture-handler';
-import { GameLoop, GameState } from '../engine/GameLoop';
+import React, { useEffect, useRef, useCallback, useState } from 'react';
+import { View, Text, StyleSheet, Dimensions, Platform, TouchableOpacity, AppState, StatusBar, LayoutChangeEvent, GestureResponderEvent } from 'react-native';
+import { GameLoop } from '../engine/GameLoop';
+import { BuffKind } from '../engine/types';
 import { entityPool } from '../engine/EntityPool';
 import { Renderer } from '../engine/Renderer';
-import { useCoreHitScreenShake, useParticleExplosion } from '../components/Particles';
 import { Colors, Typography, Spacing, BorderRadius, Shadow, Layout, ZIndex } from '../constants/theme';
 import { useMetaStore } from '../store/useMetaStore';
 import { OfflineModal } from './OfflineModal';
-import { logEvent } from '../services/AnalyticsService';
-import { playHaptic, logHapticEvent } from '../services/AudioHapticsService';
+import { BuffPickerModal } from './BuffPickerModal';
+import { PauseMenu } from '../components/organisms/PauseMenu';
+import { GameOverScreen } from '../components/organisms/GameOverScreen';
+import { ReviveModal } from '../components/molecules/ReviveModal';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 
@@ -235,36 +233,38 @@ const TouchController = React.memo(function TouchController({
   onTouchEnd: () => void;
   testID?: string;
 }) {
-  const isTracking = useRef(false);
+  const handleResponderGrant = useCallback(
+    (e: GestureResponderEvent) => {
+      const { locationX, locationY } = e.nativeEvent;
+      onTouchStart(locationX, locationY);
+    },
+    [onTouchStart]
+  );
 
-  const handleGesture = (event: { nativeEvent: { x: number; y: number } }) => {
-    const { x, y } = event.nativeEvent;
-
-    if (!isTracking.current) {
-      isTracking.current = true;
-      runOnJS(onTouchStart)(x, y);
-    } else {
-      runOnJS(onTouchMove)(x, y);
-    }
-  };
-
-  const handleGestureEnd = () => {
-    if (isTracking.current) {
-      isTracking.current = false;
-      runOnJS(onTouchEnd)();
-    }
-  };
+  const handleResponderMove = useCallback(
+    (e: GestureResponderEvent) => {
+      const { locationX, locationY } = e.nativeEvent;
+      onTouchMove(locationX, locationY);
+    },
+    [onTouchMove]
+  );
 
   return (
-    <PanGestureHandler
-      onGestureEvent={handleGesture}
-      onHandlerStateChange={handleGestureEnd}
+    <View
+      style={styles.touchArea}
       testID={testID}
-    >
-      <View style={styles.touchArea} accessible={false} />
-    </PanGestureHandler>
+      accessible={false}
+      onStartShouldSetResponder={() => true}
+      onMoveShouldSetResponder={() => true}
+      onResponderGrant={handleResponderGrant}
+      onResponderMove={handleResponderMove}
+      onResponderRelease={onTouchEnd}
+      onResponderTerminate={onTouchEnd}
+    />
   );
 });
+
+const FALLBACK_BUFFS: BuffKind[] = ['fireRate', 'bulletDamage', 'coreHP', 'shardValue'];
 
 // Main BattleScreen
 export const BattleScreen = React.memo(function BattleScreen({
@@ -272,111 +272,38 @@ export const BattleScreen = React.memo(function BattleScreen({
   onPause,
   onGameOver,
   onBuffSelect,
+  onQuitToHub,
   onAdBoost,
   adBoostAvailable,
   testID = 'battle-screen',
 }: {
   gameLoop: GameLoop;
-  onPause: () => void;
-  onGameOver: (wave: number, shards: number) => void;
-  onBuffSelect: (wave: number) => void;
+  onPause?: () => void;
+  onGameOver?: (wave: number, shards: number) => void;
+  onBuffSelect?: (wave: number) => void;
+  onQuitToHub?: () => void;
   onAdBoost: () => void;
   adBoostAvailable: boolean;
   testID?: string;
 }) {
-  const canvasRef = useRef<ReturnType<typeof Canvas>>(null);
   const animationFrameRef = useRef<number>(0);
-  const lastTimestampRef = useRef<number>(0);
+  const lastSavedShardsRef = useRef<number>(gameLoop.getShardsThisRun());
+  const gameOverNotifiedRef = useRef(false);
+  const [renderTick, setRenderTick] = useState(0);
+  const [viewport, setViewport] = useState({ width: SCREEN_WIDTH, height: SCREEN_HEIGHT });
   const [showOfflineModal, setShowOfflineModal] = useState(false);
+  const showOfflineModalRef = useRef(showOfflineModal);
+  showOfflineModalRef.current = showOfflineModal;
+  const [showReviveModal, setShowReviveModal] = useState(false);
+  const [reviveUsed, setReviveUsed] = useState(false);
   const [isFirstMount, setIsFirstMount] = useState(true);
 
-  // Meta store actions for persistence
-  const { addShards, setHighestWave, updateLastActiveAt, addCrate, crates } = useMetaStore();
-
-  // Shared values for UI
-  const waveRef = useSharedValue(1);
-  const shardsRef = useSharedValue(0);
-  const coreHpRef = useSharedValue(100);
-  const coreMaxHpRef = useSharedValue(100);
-  const shieldHpRef = useSharedValue(0);
-  const shieldMaxHpRef = useSharedValue(0);
-  const overdriveActiveRef = useSharedValue(false);
-  const overdriveCooldownRef = useSharedValue(0);
-  const overdriveReadyRef = useSharedValue(true);
-
-  // Game loop callbacks
-  const callbacks = useMemo(() => ({
-    onWaveComplete: (wave: number, shardsEarned: number) => {
-      waveRef.value = wave;
-      shardsRef.value = shardsEarned;
-      runOnJS(onBuffSelect)(wave);
-
-      // Persist highest wave
-      setHighestWave(wave);
-
-      // Log wave clear event
-      logEvent('wave_clear', {
-        wave,
-        shardsEarned,
-        platform: Platform.OS,
-      });
-
-      // Chance to drop a crate on boss waves (every 10 waves)
-      if (wave % 10 === 0) {
-        addCrate('rare');
-      }
-    },
-    onGameOver: (finalWave: number, totalShards: number) => {
-      // Persist shards earned this run
-      addShards(totalShards);
-      runOnJS(onGameOver)(finalWave, totalShards);
-    },
-    onShardCollected: (value: number) => {
-      shardsRef.value += value;
-    },
-    onCoreDamaged: (hp: number, maxHp: number) => {
-      coreHpRef.value = hp;
-      coreMaxHpRef.value = maxHp;
-      // Log core HP damage event
-      logEvent('core_hp_damage', {
-        currentHp: hp,
-        maxHp: maxHp,
-        platform: Platform.OS,
-      });
-      // Play haptic feedback
-      playHaptic('heavy');
-      logHapticEvent('haptic_trigger', { style: 'heavy' });
-      // Trigger screen shake via game loop (intensity: 30=heavy, 20=medium, 2=light)
-      gameLoop.triggerScreenShake(30, 200);
-      // Spawn particles at core position
-      const core = entityPool.getCore();
-      entityPool.spawnParticle('explosion', core.position.x, core.position.y, {
-        count: 16,
-        speed: 80,
-        size: 6,
-        life: 500,
-        color: '#FF33AA',
-      });
-    },
-    onCoreShieldChanged: (shield: number, maxShield: number) => {
-      shieldHpRef.value = shield;
-      shieldMaxHpRef.value = maxShield;
-    },
-    onOverdriveStateChanged: (active: boolean, cooldownRemaining: number) => {
-      overdriveActiveRef.value = active;
-      overdriveCooldownRef.value = cooldownRemaining;
-      overdriveReadyRef.value = !active && cooldownRemaining <= 0;
-    },
-    onBuffSelect: (wave: number) => {
-      runOnJS(onBuffSelect)(wave);
-    },
-    onScreenShake: (intensity: number, duration: number) => {
-      // Handled by GameLoop internally
-    },
-    onSpawnParticles: (kind: string, x: number, y: number, count: number, color: string) => {
-      entityPool.spawnParticle(kind as any, x, y, { count, color });
-    },
-  }), [onGameOver, onBuffSelect, setHighestWave, addShards, addCrate]);
+  // Meta store state & actions for persistence
+  const totalShards = useMetaStore((s) => s.shards);
+  const highestWave = useMetaStore((s) => s.highestWave);
+  const addShards = useMetaStore((s) => s.addShards);
+  const setHighestWave = useMetaStore((s) => s.setHighestWave);
+  const updateLastActiveAt = useMetaStore((s) => s.updateLastActiveAt);
 
   // Check for offline earnings on first mount
   useEffect(() => {
@@ -400,6 +327,20 @@ export const BattleScreen = React.memo(function BattleScreen({
     return () => subscription?.remove?.();
   }, [updateLastActiveAt]);
 
+  // Measure canvas viewport and update GameLoop
+  const handleCanvasLayout = useCallback(
+    (e: LayoutChangeEvent) => {
+      const { width, height } = e.nativeEvent.layout;
+      if (width > 0 && height > 0) {
+        setViewport((prev) =>
+          prev.width === width && prev.height === height ? prev : { width, height }
+        );
+        gameLoop.setViewport(width, height);
+      }
+    },
+    [gameLoop]
+  );
+
   // Touch handlers
   const handleTouchStart = useCallback((x: number, y: number) => {
     gameLoop.setTouchPosition(x, y);
@@ -416,20 +357,75 @@ export const BattleScreen = React.memo(function BattleScreen({
   }, [gameLoop]);
 
   const handleOverdrivePress = useCallback(() => {
-    if (overdriveReadyRef.value) {
+    if (gameLoop.isOverdriveReady()) {
       gameLoop.activateOverdrive();
+      setRenderTick((t) => (t + 1) & 0x7fffffff);
     }
+  }, [gameLoop]);
+
+  const resetRunAndGoToHub = useCallback(() => {
+    lastSavedShardsRef.current = 0;
+    gameOverNotifiedRef.current = false;
+    setReviveUsed(false);
+    setShowReviveModal(false);
+
+    gameLoop.restartRun();
+    gameLoop.applyUpgrades(useMetaStore.getState().upgrades);
+    setRenderTick((t) => (t + 1) & 0x7fffffff);
+    onQuitToHub?.();
+  }, [gameLoop, onQuitToHub]);
+
+  const handlePausePress = useCallback(() => {
+    gameLoop.pause();
+    setRenderTick((t) => (t + 1) & 0x7fffffff);
+    onPause?.();
+  }, [gameLoop, onPause]);
+
+  const handleResume = useCallback(() => {
+    gameLoop.resume();
+    setRenderTick((t) => (t + 1) & 0x7fffffff);
+  }, [gameLoop]);
+
+  const handleRestartWave = useCallback(() => {
+    gameLoop.restartCurrentWave();
+    setRenderTick((t) => (t + 1) & 0x7fffffff);
+  }, [gameLoop]);
+
+  const handleBuffSelect = useCallback(
+    (buff: BuffKind) => {
+      gameLoop.selectBuff(buff);
+      onBuffSelect?.(gameLoop.getCurrentWave());
+      setRenderTick((t) => (t + 1) & 0x7fffffff);
+    },
+    [gameLoop, onBuffSelect]
+  );
+
+  const handleBuffClose = useCallback(() => {
+    const randomBuff = FALLBACK_BUFFS[Math.floor(Math.random() * FALLBACK_BUFFS.length)];
+    handleBuffSelect(randomBuff);
+  }, [handleBuffSelect]);
+
+  const handleReviveAdWatched = useCallback(() => {
+    setShowReviveModal(false);
+    setReviveUsed(true);
+    gameOverNotifiedRef.current = false;
+    gameLoop.revive();
+    setRenderTick((t) => (t + 1) & 0x7fffffff);
   }, [gameLoop]);
 
   // Game loop
   useEffect(() => {
-    gameLoop.start();
-    lastTimestampRef.current = performance.now();
+    gameLoop.applyUpgrades(useMetaStore.getState().upgrades);
+    if (gameLoop.getState() === 'idle') {
+      gameLoop.start();
+      setRenderTick((t) => (t + 1) & 0x7fffffff);
+    }
 
     const loop = (timestamp: number) => {
-      const dt = (timestamp - lastTimestampRef.current) / 1000;
-      lastTimestampRef.current = timestamp;
-      gameLoop.update(timestamp);
+      if (!showOfflineModalRef.current) {
+        gameLoop.update(timestamp);
+        setRenderTick((t) => (t + 1) & 0x7fffffff);
+      }
       animationFrameRef.current = requestAnimationFrame(loop);
     };
 
@@ -437,11 +433,42 @@ export const BattleScreen = React.memo(function BattleScreen({
 
     return () => {
       cancelAnimationFrame(animationFrameRef.current);
-      gameLoop.stop();
     };
   }, [gameLoop]);
 
-  // Get render data from entity pool
+  // Read live state from GameLoop & EntityPool
+  const state = gameLoop.getState();
+  const currentWave = gameLoop.getCurrentWave();
+  const shardsThisRun = gameLoop.getShardsThisRun();
+
+  // Persist newly earned shards incrementally without double-counting
+  useEffect(() => {
+    if (shardsThisRun < lastSavedShardsRef.current) {
+      lastSavedShardsRef.current = shardsThisRun;
+    } else if (shardsThisRun > lastSavedShardsRef.current) {
+      const delta = shardsThisRun - lastSavedShardsRef.current;
+      addShards(delta);
+      lastSavedShardsRef.current = shardsThisRun;
+    }
+  }, [shardsThisRun, addShards]);
+
+  // Persist highest wave reached
+  useEffect(() => {
+    if (currentWave > 0 && currentWave > highestWave) {
+      setHighestWave(currentWave);
+    }
+  }, [currentWave, highestWave, setHighestWave]);
+
+  // Notify external onGameOver callback once per gameOver transition
+  useEffect(() => {
+    if (state === 'gameOver' && !gameOverNotifiedRef.current) {
+      gameOverNotifiedRef.current = true;
+      onGameOver?.(currentWave, shardsThisRun);
+    } else if (state !== 'gameOver') {
+      gameOverNotifiedRef.current = false;
+    }
+  }, [state, currentWave, shardsThisRun, onGameOver]);
+
   const enemies = entityPool.getActiveEnemies();
   const bullets = entityPool.getActiveBullets();
   const shards = entityPool.getActiveShards();
@@ -450,22 +477,6 @@ export const BattleScreen = React.memo(function BattleScreen({
   const screenShake = gameLoop.getScreenShake();
   const emp = gameLoop.getEMP();
 
-  const renderData = useMemo(() => ({
-    enemies,
-    bullets,
-    shards,
-    particles,
-    core,
-    screenShake,
-    emp,
-    overdriveActive: gameLoop.isOverdriveActive(),
-    overdriveCooldown: gameLoop.getOverdriveCooldown(),
-    width: SCREEN_WIDTH,
-    height: SCREEN_HEIGHT,
-  }), [enemies, bullets, shards, particles, core, screenShake, emp, gameLoop]);
-
-  const state = gameLoop.getState();
-
   if (state === 'idle') {
     return null;
   }
@@ -473,9 +484,25 @@ export const BattleScreen = React.memo(function BattleScreen({
   return (
     <View style={styles.container} testID={testID}>
       {/* Game Canvas */}
-      <View style={styles.canvasContainer} pointerEvents="box-none">
+      <View
+        style={styles.canvasContainer}
+        pointerEvents="box-none"
+        onLayout={handleCanvasLayout}
+      >
         <Renderer
-          {...renderData}
+          enemies={enemies}
+          bullets={bullets}
+          shards={shards}
+          particles={particles}
+          core={core}
+          screenShake={screenShake}
+          emp={emp}
+          overdriveActive={gameLoop.isOverdriveActive()}
+          overdriveCooldown={gameLoop.getOverdriveCooldown()}
+          width={viewport.width}
+          height={viewport.height}
+          frameTick={renderTick}
+          turretAngle={gameLoop.getTurretAngle()}
           testID="game-renderer"
         />
 
@@ -490,9 +517,9 @@ export const BattleScreen = React.memo(function BattleScreen({
 
       {/* HUD Overlay */}
       <HUD
-        wave={gameLoop.getCurrentWave()}
+        wave={currentWave}
         maxWave={999}
-        shards={gameLoop.getShardsThisRun()}
+        shards={shardsThisRun}
         coreHp={core.hp}
         coreMaxHp={core.maxHp}
         shieldHp={core.shieldHp}
@@ -501,7 +528,7 @@ export const BattleScreen = React.memo(function BattleScreen({
         overdriveCooldown={gameLoop.getOverdriveCooldown()}
         overdriveReady={gameLoop.isOverdriveReady()}
         onOverdrivePress={handleOverdrivePress}
-        onPausePress={onPause}
+        onPausePress={handlePausePress}
         testID="hud-overlay"
       />
 
@@ -512,32 +539,58 @@ export const BattleScreen = React.memo(function BattleScreen({
         testID="action-dock"
       />
 
-      {/* Game Over Overlay */}
-      {state === 'gameOver' && (
-        <View style={styles.gameOverOverlay} testID="game-over-overlay" pointerEvents="box-none">
-          <View style={styles.gameOverCard}>
-            <Text style={[Typography.headlineMd, { color: Colors.secondary, textAlign: 'center', marginBottom: Spacing.md }]} testID="game-over-title">
-              CORE DESTROYED
-            </Text>
-            <Text style={[Typography.bodyMd, { color: Colors.onSurface, textAlign: 'center', marginBottom: Spacing.lg }]} testID="game-over-stats">
-              Wave {gameLoop.getCurrentWave()} • {gameLoop.getShardsThisRun().toLocaleString()} Shards
-            </Text>
-            <Text style={[Typography.bodySm, { color: Colors.onSurfaceVariant, textAlign: 'center' }]} testID="game-over-hint">
-              Tap to revive or return to hub
-            </Text>
-          </View>
-        </View>
+      {/* Pause Menu */}
+      <PauseMenu
+        visible={state === 'paused'}
+        onResume={handleResume}
+        onRestart={handleRestartWave}
+        onQuit={resetRunAndGoToHub}
+        wave={currentWave}
+        shards={shardsThisRun}
+        testID="pause-menu"
+      />
+
+      {/* Buff Picker Modal (mounted only while visible to keep hooks consistent) */}
+      {state === 'buffSelect' && (
+        <BuffPickerModal
+          visible={true}
+          wave={Math.max(1, currentWave - 1)}
+          onSelect={handleBuffSelect}
+          onClose={handleBuffClose}
+          testID="buff-picker-modal"
+        />
       )}
+
+      {/* Game Over Screen */}
+      <GameOverScreen
+        visible={state === 'gameOver'}
+        wave={currentWave}
+        shards={shardsThisRun}
+        highScore={highestWave}
+        totalShards={totalShards}
+        reviveAvailable={!reviveUsed}
+        onRevive={() => setShowReviveModal(true)}
+        onHub={resetRunAndGoToHub}
+        testID="game-over-screen"
+      />
+
+      {/* Revive Ad Modal */}
+      <ReviveModal
+        visible={showReviveModal}
+        onClose={() => setShowReviveModal(false)}
+        onAdWatched={handleReviveAdWatched}
+        testID="revive-modal"
+      />
 
       {/* Wave Transition Overlay */}
       {state === 'waveTransition' && (
         <View style={styles.waveTransitionOverlay} testID="wave-transition-overlay" pointerEvents="box-none">
           <View style={styles.waveTransitionCard}>
             <Text style={[Typography.headlineLg, { color: Colors.primary, textAlign: 'center' }]} testID="wave-complete-title">
-              WAVE {gameLoop.getCurrentWave()} CLEAR
+              WAVE {currentWave} CLEAR
             </Text>
             <Text style={[Typography.bodyMd, { color: Colors.tertiary, textAlign: 'center', marginTop: Spacing.sm }]} testID="wave-complete-shards">
-              +{gameLoop.getShardsThisRun()} Shards
+              +{shardsThisRun} Shards
             </Text>
             <Text style={[Typography.bodySm, { color: Colors.onSurfaceVariant, textAlign: 'center', marginTop: Spacing.md }]} testID="wave-complete-next">
               Preparing next wave...
@@ -549,7 +602,7 @@ export const BattleScreen = React.memo(function BattleScreen({
       {/* Offline Earnings Modal */}
       <OfflineModal
         visible={showOfflineModal}
-        onClose={(doubled) => setShowOfflineModal(false)}
+        onClose={() => setShowOfflineModal(false)}
         testID="offline-modal"
       />
     </View>
@@ -587,7 +640,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'flex-start',
     paddingHorizontal: Spacing.margin,
-    paddingTop: Spacing.margin,
+    paddingTop: Spacing.margin + (Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) : 0),
     paddingBottom: Spacing.md,
   },
   waveContainer: {
@@ -744,28 +797,6 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     backgroundColor: 'rgba(255, 184, 0, 0.05)',
-  },
-  gameOverOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: 'rgba(11, 14, 20, 0.9)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    zIndex: ZIndex.modals,
-    padding: Spacing.margin,
-  },
-  gameOverCard: {
-    backgroundColor: Colors.surface,
-    borderRadius: BorderRadius.lg,
-    padding: Spacing.xl,
-    borderWidth: 1,
-    borderColor: Colors.secondary,
-    width: '100%',
-    maxWidth: 320,
-    ...Shadow.neonGlow(Colors.secondary, 0.4),
   },
   waveTransitionOverlay: {
     position: 'absolute',

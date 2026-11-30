@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, SafeAreaView, Animated } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, SafeAreaView } from 'react-native';
 import { Canvas, Path, Skia } from '@shopify/react-native-skia';
-import { useSharedValue, useAnimatedStyle, withTiming, withSpring, interpolate } from 'react-native-reanimated';
+import Animated, { useSharedValue, useAnimatedStyle, withTiming, withSpring, interpolate, Easing } from 'react-native-reanimated';
 import { Colors, Spacing, BorderRadius, Typography, Shadow } from '../constants/theme';
 import { NeonButton } from '../components/atoms/NeonButton';
 import { formatDuration } from '../services/TimeService';
@@ -48,13 +48,9 @@ export const OfflineModal = React.memo(function OfflineModal({
     }, 300);
   };
 
-  if (!earnings || !visible) {
-    return null;
-  }
-
   const animatedStyle = useAnimatedStyle(() => ({
     opacity: modalAnim.value,
-    transform: [{ scale: withSpring(modalAnim.value, { damping: 20, stiffness: 300 }) }],
+    transform: [{ scale: modalAnim.value }],
   })) as any;
 
   const claimAnimatedStyle = useAnimatedStyle(() => ({
@@ -66,6 +62,10 @@ export const OfflineModal = React.memo(function OfflineModal({
     opacity: interpolate(particleAnim.value, [0, 1], [1, 0]),
     transform: [{ translateY: interpolate(particleAnim.value, [0, 1], [0, -80]) }],
   })) as any;
+
+  if (!earnings || !visible) {
+    return null;
+  }
 
   const createShardPath = () => {
     const builder = Skia.PathBuilder.Make();
@@ -138,13 +138,12 @@ export const OfflineModal = React.memo(function OfflineModal({
           <NeonButton
             variant="ghost"
             size="lg"
+            title={`CLAIM ${earnings.shards.toLocaleString()}`}
             onPress={() => handleClaim(false)}
             testID="offline-claim-1x"
             disabled={claimAnim.value > 0}
             accessibilityLabel="Claim normal rewards"
-          >
-            CLAIM {earnings.shards.toLocaleString()} SHARDS
-          </NeonButton>
+          />
 
           <NeonButton
             variant="primary"
@@ -187,11 +186,11 @@ const Particle = React.memo(function Particle({ index, delay }: { index: number;
       setTimeout(() => {
         translateX.value = withTiming(Math.cos(angle) * distance, {
           duration: 800,
-          easing: (t) => 1 - Math.pow(1 - t, 3),
+          easing: Easing.out(Easing.cubic),
         });
         translateY.value = withTiming(Math.sin(angle) * distance, {
           duration: 800,
-          easing: (t) => 1 - Math.pow(1 - t, 3),
+          easing: Easing.out(Easing.cubic),
         });
         opacity.value = withTiming(1, { duration: 200 });
         scale.value = withTiming(1, { duration: 300 });
@@ -324,7 +323,7 @@ const styles = StyleSheet.create({
   },
   doubleButtonText: {
     ...Typography.labelLg,
-    color: Colors.bg,
+    color: Colors.primary,
     textTransform: 'uppercase',
   },
   adBadge: {
