@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { synthAudio } from '../audio/SynthAudio';
 import { ENEMY_CONFIGS, type EnemyKind } from '../config/enemies';
+import { getShipSkin } from '../config/upgrades';
 import type { WeaponId } from '../config/weapons';
 import {
   ArenaPropsManager,
@@ -12,6 +13,7 @@ import {
 } from '../entities/ArenaProps';
 import { Enemy } from '../entities/Enemy';
 import { Player } from '../entities/Player';
+import { getMetaCombatBonuses, saveStore } from '../state/SaveStore';
 import { TEXTURE_KEYS } from './BootScene';
 import type { HudUpdatePayload } from './HUDScene';
 import { VirtualControls } from '../systems/VirtualControls';
@@ -73,11 +75,30 @@ export class ArenaScene extends Phaser.Scene {
   private rerollUsedThisDraft = false;
   private nextHudEmitAt = 0;
 
+  private playerSkinTint = 0x00f0ff;
+  private kills = 0;
+  private bossKills = 0;
+  private barrelsDetonated = 0;
+  private wavesClearedThisRun = 0;
+  private reviveAvailable = true;
+  private doubleShardsUsed = false;
+
+  private flushedKills = 0;
+  private flushedBossKills = 0;
+  private flushedBarrels = 0;
+  private flushedWaves = 0;
+  private flushedShards = 0;
+
   constructor() {
     super({ key: 'ArenaScene' });
   }
 
   create(): void {
+    const saveState = saveStore.getState();
+    synthAudio.setMuted(saveState.muted);
+    const meta = getMetaCombatBonuses(saveState);
+    const skin = getShipSkin(saveState.selectedSkin);
+
     this.isGameOver = false;
     this.hitStopUntil = 0;
     this.lastWave = 0;
@@ -88,9 +109,22 @@ export class ArenaScene extends Phaser.Scene {
     this.pickupCombo = 0;
     this.lastPickupAt = -9999;
 
-    this.baseMoveSpeed = 290;
+    this.kills = 0;
+    this.bossKills = 0;
+    this.barrelsDetonated = 0;
+    this.wavesClearedThisRun = 0;
+    this.reviveAvailable = true;
+    this.doubleShardsUsed = false;
+    this.flushedKills = 0;
+    this.flushedBossKills = 0;
+    this.flushedBarrels = 0;
+    this.flushedWaves = 0;
+    this.flushedShards = 0;
+
+    this.playerSkinTint = skin.tint;
+    this.baseMoveSpeed = Math.round(290 * meta.moveSpeedMult);
     this.baseFireRateMult = 1;
-    this.magnetRadius = BASE_MAGNET_RADIUS;
+    this.magnetRadius = Math.round(BASE_MAGNET_RADIUS * meta.magnetMult);
     this.passiveLevels = {
       maxHp: 0,
       moveSpeed: 0,
@@ -115,7 +149,10 @@ export class ArenaScene extends Phaser.Scene {
 
     const center = WORLD_SIZE * 0.5;
     this.player = new Player(this, center, center);
+    this.player.maxHp += meta.bonusHp;
+    this.player.hp = this.player.maxHp;
     this.player.moveSpeed = this.baseMoveSpeed;
+    this.player.setTint(this.playerSkinTint);
     this.player.setCollideWorldBounds(true);
 
     this.boostAuraGraphics = this.add.graphics().setDepth(9);
@@ -131,12 +168,15 @@ export class ArenaScene extends Phaser.Scene {
 
     this.enemyBullets = this.physics.add.group({
       classType: Phaser.Physics.Arcade.Sprite,
-      maxSize: 80,
+      maxSize: 160,
       runChildUpdate: false,
     });
 
     this.waveDirector = new WaveDirector();
     this.weaponSystem = new WeaponSystem(this);
+    this.weaponSystem.damageMult = meta.damageMult;
+    this.weaponSystem.critChance = Math.min(0.85, 0.12 + meta.critBonus);
+
     this.props = new ArenaPropsManager(this);
     this.controls = new VirtualControls(this, () => this.handleDashInput());
 
@@ -150,6 +190,8 @@ export class ArenaScene extends Phaser.Scene {
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.events.off('arena:pickDraft', this.handlePickDraft, this);
       this.events.off('arena:rerollDraft', this.handleRerollDraft, this);
+      this.events.off('arena:revive', this.handleRevive, this);
+      this.events.off('arena:doubleShards', this.handleDoubleShards, this);
       this.events.off('hud:nova', this.handleNova, this);
       this.props.destroy();
       this.weaponSystem.destroy();
@@ -167,7 +209,7 @@ export class ArenaScene extends Phaser.Scene {
         return;
       }
       this.hitStopUntil = 0;
-      if (this.physics.world.isPaused) {
+      if (this.physics.world.isPaused && !this.isGameOver) {
         this.physics.world.resume();
       }
     }
@@ -200,6 +242,9 @@ export class ArenaScene extends Phaser.Scene {
       enemy.updateAI(time, dt, this.player.x, this.player.y, (x, y, angle) =>
         this.spawnEnemyBullet(x, y, angle)
       );
+      if (enemy.kind === 'boss') {
+        this.updateBossBulletHell(enemy, time);
+      }
     }
 
     this.updateEnemyBullets(time);
@@ -261,8 +306,11 @@ export class ArenaScene extends Phaser.Scene {
           (enemy, damage, isCrit, kbX, kbY) =>
             this.damageEnemy(enemy, damage, isCrit, kbX, kbY)
         );
-        if (detonated && bullet.texture?.key !== TEXTURE_KEYS.bullet_saw) {
-          bullet.disableBody(true, true);
+        if (detonated) {
+          this.barrelsDetonated += 1;
+          if (bullet.texture?.key !== TEXTURE_KEYS.bullet_saw) {
+            bullet.disableBody(true, true);
+          }
         }
       }
     );
@@ -310,6 +358,8 @@ export class ArenaScene extends Phaser.Scene {
   private setupHudEvents(): void {
     this.events.on('arena:pickDraft', this.handlePickDraft, this);
     this.events.on('arena:rerollDraft', this.handleRerollDraft, this);
+    this.events.on('arena:revive', this.handleRevive, this);
+    this.events.on('arena:doubleShards', this.handleDoubleShards, this);
     this.events.on('hud:nova', this.handleNova, this);
   }
 
@@ -337,9 +387,14 @@ export class ArenaScene extends Phaser.Scene {
     );
 
     if (this.waveDirector.wave !== this.lastWave) {
+      const prevWave = this.lastWave;
       this.lastWave = this.waveDirector.wave;
-      if (this.waveDirector.isBossWave) {
+      if (prevWave > 0) {
+        this.wavesClearedThisRun += 1;
+      }
+      if (this.waveDirector.wave % 5 === 0) {
         synthAudio.playBossAlarm();
+        this.events.emit('hud:bossAlert', { wave: this.waveDirector.wave });
       }
     }
 
@@ -362,10 +417,37 @@ export class ArenaScene extends Phaser.Scene {
     enemy.enableBody(true, x, y, true, true);
     enemy.initEnemy(kind, wave, tierMult);
     enemy.setCollideWorldBounds(true);
+    if (kind === 'boss') {
+      enemy.setData('nextRingAt', this.time.now + 1500);
+      enemy.setData('ringAngle', 0);
+    }
     return enemy;
   }
 
-  private spawnEnemyBullet(x: number, y: number, angle: number): void {
+  private updateBossBulletHell(boss: Enemy, time: number): void {
+    const nextRingAt = (boss.getData('nextRingAt') as number | undefined) ?? 0;
+    if (time < nextRingAt) {
+      return;
+    }
+
+    const baseAngle = (boss.getData('ringAngle') as number | undefined) ?? 0;
+    const bulletCount = 8;
+    const step = (Math.PI * 2) / bulletCount;
+    for (let i = 0; i < bulletCount; i++) {
+      this.spawnEnemyBullet(boss.x, boss.y, baseAngle + i * step, 255, 22);
+    }
+
+    boss.setData('ringAngle', baseAngle + Math.PI / 10);
+    boss.setData('nextRingAt', time + 1850);
+  }
+
+  private spawnEnemyBullet(
+    x: number,
+    y: number,
+    angle: number,
+    speed = 350,
+    damage = ENEMY_CONFIGS.sniper.damage
+  ): void {
     const bullet = this.enemyBullets.get(
       x,
       y,
@@ -375,15 +457,14 @@ export class ArenaScene extends Phaser.Scene {
       return;
     }
 
-    const speed = 350;
     bullet.enableBody(true, x, y, true, true);
     bullet.setTexture(TEXTURE_KEYS.bullet_enemy);
     bullet.setDepth(9);
     bullet.setCircle(6, 3, 3);
     bullet.setBlendMode(Phaser.BlendModes.ADD);
     bullet.setVelocity(Math.cos(angle) * speed, Math.sin(angle) * speed);
-    bullet.setData('damage', ENEMY_CONFIGS.sniper.damage);
-    bullet.setData('expiresAt', this.time.now + 3200);
+    bullet.setData('damage', damage);
+    bullet.setData('expiresAt', this.time.now + 3400);
   }
 
   private updateEnemyBullets(time: number): void {
@@ -447,6 +528,7 @@ export class ArenaScene extends Phaser.Scene {
       enemy.clearLaserLine();
       enemy.disableBody(true, true);
       this.waveDirector.recordKill();
+      this.kills += 1;
       synthAudio.playExplosion();
       this.spawnHitSparks(hitX, hitY, color, 10);
 
@@ -455,11 +537,25 @@ export class ArenaScene extends Phaser.Scene {
         this.props.spawnPickup(hitX, hitY, 'shard', 1);
       }
 
-      if (kind === 'splitter') {
+      if (kind === 'boss') {
+        this.bossKills += 1;
+        this.spawnBossBonusShards(hitX, hitY);
+      } else if (kind === 'splitter') {
         this.spawnSplitterMinis(hitX, hitY);
       }
     } else {
       synthAudio.playHit(isCrit);
+    }
+  }
+
+  private spawnBossBonusShards(x: number, y: number): void {
+    const dropCount = 5;
+    const perPickup = 3;
+    for (let i = 0; i < dropCount; i++) {
+      const angle = (i * Math.PI * 2) / dropCount;
+      const sx = Phaser.Math.Clamp(x + Math.cos(angle) * 24, 24, WORLD_SIZE - 24);
+      const sy = Phaser.Math.Clamp(y + Math.sin(angle) * 24, 24, WORLD_SIZE - 24);
+      this.props.spawnPickup(sx, sy, 'shard', perPickup);
     }
   }
 
@@ -500,6 +596,7 @@ export class ArenaScene extends Phaser.Scene {
     this.time.delayedCall(110, () => {
       if (this.player.active) {
         this.player.clearTint();
+        this.player.setTint(this.playerSkinTint);
       }
     });
 
@@ -512,38 +609,116 @@ export class ArenaScene extends Phaser.Scene {
 
   private handlePlayerDeath(): void {
     this.isGameOver = true;
-    this.spawnHitSparks(this.player.x, this.player.y, 0x00f0ff, 14);
+    this.hitStopUntil = 0;
+    this.physics.world.pause();
+    this.spawnHitSparks(this.player.x, this.player.y, this.playerSkinTint, 16);
     this.player.disableBody(true, true);
     synthAudio.playExplosion();
 
-    const cx = this.scale.width * 0.5;
-    const cy = this.scale.height * 0.5;
-    this.add
-      .text(
-        cx,
-        cy,
-        `SYSTEM DESTROYED — WAVE ${this.waveDirector.wave}\nTAP OR PRESS R TO REBOOT`,
-        {
-          fontFamily: '"Courier New", monospace',
-          fontSize: '20px',
-          fontStyle: 'bold',
-          color: '#FF2A6D',
-          align: 'center',
-          stroke: '#07090F',
-          strokeThickness: 6,
-        }
-      )
-      .setOrigin(0.5)
-      .setScrollFactor(0)
-      .setDepth(120);
+    this.flushRunProgress();
 
-    const restart = (): void => {
-      this.scene.restart();
-    };
-    this.time.delayedCall(450, () => {
-      this.input.once(Phaser.Input.Events.POINTER_DOWN, restart);
-      this.input.keyboard?.once('keydown-R', restart);
+    this.events.emit('hud:gameover', {
+      wave: this.waveDirector.wave,
+      kills: this.kills,
+      shards: this.shards,
+      reviveAvailable: this.reviveAvailable,
+      doubleShardsUsed: this.doubleShardsUsed,
     });
+  }
+
+  private flushRunProgress(): void {
+    const deltaKills = Math.max(0, this.kills - this.flushedKills);
+    const deltaBosses = Math.max(0, this.bossKills - this.flushedBossKills);
+    const deltaBarrels = Math.max(0, this.barrelsDetonated - this.flushedBarrels);
+    const deltaWaves = Math.max(0, this.wavesClearedThisRun - this.flushedWaves);
+    const deltaShards = Math.max(0, this.shards - this.flushedShards);
+
+    this.flushedKills = this.kills;
+    this.flushedBossKills = this.bossKills;
+    this.flushedBarrels = this.barrelsDetonated;
+    this.flushedWaves = this.wavesClearedThisRun;
+    this.flushedShards = this.shards;
+
+    if (deltaKills > 0) {
+      saveStore.incrementMission('kills', deltaKills);
+    }
+    if (deltaWaves > 0) {
+      saveStore.incrementMission('waves', deltaWaves);
+    }
+    if (deltaBarrels > 0) {
+      saveStore.incrementMission('barrels', deltaBarrels);
+    }
+    if (deltaBosses > 0) {
+      saveStore.incrementMission('bosses', deltaBosses);
+    }
+
+    saveStore.recordRunEnd(this.waveDirector.wave, deltaKills, deltaShards);
+  }
+
+  private handleRevive(): void {
+    if (!this.isGameOver || !this.reviveAvailable) {
+      return;
+    }
+
+    const now = this.time.now;
+    this.reviveAvailable = false;
+    this.isGameOver = false;
+    this.hitStopUntil = 0;
+    this.physics.world.resume();
+
+    this.player.enableBody(true, this.player.x, this.player.y, true, true);
+    this.player.clearTint();
+    this.player.setTint(this.playerSkinTint);
+    this.player.hp = Math.max(1, Math.round(this.player.maxHp * 0.65));
+    this.player.shield = this.player.maxShield;
+    this.player.invulnerableUntil = now + 2200;
+
+    // Radial EMP blast clears enemy bullets and blasts nearby enemies back
+    for (const child of this.enemyBullets.getChildren()) {
+      const bullet = child as Phaser.Physics.Arcade.Sprite;
+      if (bullet.active) {
+        bullet.disableBody(true, true);
+      }
+    }
+
+    synthAudio.playExplosion();
+    this.cameras.main.shake(260, 0.015);
+    this.spawnNovaVfx(this.player.x, this.player.y);
+
+    const empDamage = 90 + this.waveDirector.wave * 15;
+    const radiusSq = NOVA_RADIUS * NOVA_RADIUS;
+    for (const enemy of this.getActiveEnemies()) {
+      const dx = enemy.x - this.player.x;
+      const dy = enemy.y - this.player.y;
+      const distSq = dx * dx + dy * dy;
+      if (distSq > radiusSq) {
+        continue;
+      }
+      const dist = Math.sqrt(distSq) || 1;
+      const push = 520;
+      this.damageEnemy(
+        enemy,
+        empDamage,
+        false,
+        (dx / dist) * push,
+        (dy / dist) * push
+      );
+    }
+
+    this.emitHudUpdate(now, true);
+  }
+
+  private handleDoubleShards(): void {
+    if (!this.isGameOver || this.doubleShardsUsed || this.shards <= 0) {
+      return;
+    }
+    this.doubleShardsUsed = true;
+    const bonus = this.shards;
+    const mult = saveStore.getState().entitlements.coin2x ? 2 : 1;
+    saveStore.addShards(bonus * mult);
+    this.shards += bonus;
+    this.flushedShards = this.shards;
+    this.emitHudUpdate(this.time.now, true);
   }
 
   private triggerHitStop(durationMs: number): void {

@@ -23,7 +23,7 @@ export const TEXTURE_KEYS = {
 export type TextureKey = (typeof TEXTURE_KEYS)[keyof typeof TEXTURE_KEYS];
 
 /**
- * Generates all procedural neon textures and transitions into ArenaScene.
+ * Generates all procedural neon textures and transitions into TitleScene.
  */
 export class BootScene extends Phaser.Scene {
   constructor() {
@@ -32,7 +32,7 @@ export class BootScene extends Phaser.Scene {
 
   create(): void {
     this.generateAllTextures();
-    this.scene.start('ArenaScene');
+    this.scene.start('TitleScene');
   }
 
   private createTexture(

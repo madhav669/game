@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { synthAudio } from '../audio/SynthAudio';
 import type { DraftOption } from '../entities/ArenaProps';
+import { saveStore } from '../state/SaveStore';
 
 export interface HudUpdatePayload {
   wave: number;
@@ -21,6 +22,14 @@ export interface HudLevelUpPayload {
   choices: DraftOption[];
   rerollCost?: number;
   shards?: number;
+}
+
+export interface HudGameOverPayload {
+  wave: number;
+  kills: number;
+  shards: number;
+  reviveAvailable: boolean;
+  doubleShardsUsed?: boolean;
 }
 
 interface ActionButton {
@@ -65,6 +74,8 @@ export class HUDScene extends Phaser.Scene {
   private draftContainer?: Phaser.GameObjects.Container;
   private pauseContainer?: Phaser.GameObjects.Container;
   private pauseMuteBtn?: ActionButton;
+  private gameOverContainer?: Phaser.GameObjects.Container;
+  private bossBannerContainer?: Phaser.GameObjects.Container;
 
   private latestState: HudUpdatePayload = {
     wave: 1,
@@ -81,6 +92,7 @@ export class HUDScene extends Phaser.Scene {
   };
 
   private activeDraft: HudLevelUpPayload | null = null;
+  private activeGameOver: HudGameOverPayload | null = null;
   private isPausedModalOpen = false;
   private escKeyHandler?: (event: KeyboardEvent) => void;
   private novaKeyHandler?: (event: KeyboardEvent) => void;
@@ -91,6 +103,7 @@ export class HUDScene extends Phaser.Scene {
 
   create(): void {
     this.activeDraft = null;
+    this.activeGameOver = null;
     this.isPausedModalOpen = false;
     this.arenaScene = this.scene.get('ArenaScene');
 
@@ -111,13 +124,15 @@ export class HUDScene extends Phaser.Scene {
     arenaEvents?.on('hud:update', this.handleHudUpdate, this);
     arenaEvents?.on('hud:levelup', this.handleHudLevelUp, this);
     arenaEvents?.on('hud:pause', this.handleHudPause, this);
+    arenaEvents?.on('hud:bossAlert', this.handleBossAlert, this);
+    arenaEvents?.on('hud:gameover', this.handleHudGameOver, this);
 
     this.scale.on(Phaser.Scale.Events.RESIZE, this.handleResize, this);
 
     const keyboard = this.input.keyboard;
     if (keyboard) {
       this.escKeyHandler = (event: KeyboardEvent) => {
-        if (event.repeat || this.activeDraft) {
+        if (event.repeat || this.activeDraft || this.activeGameOver) {
           return;
         }
         if (this.isPausedModalOpen) {
@@ -127,7 +142,12 @@ export class HUDScene extends Phaser.Scene {
         }
       };
       this.novaKeyHandler = (event: KeyboardEvent) => {
-        if (event.repeat || this.activeDraft || this.isPausedModalOpen) {
+        if (
+          event.repeat ||
+          this.activeDraft ||
+          this.activeGameOver ||
+          this.isPausedModalOpen
+        ) {
           return;
         }
         this.triggerNova();
@@ -145,6 +165,8 @@ export class HUDScene extends Phaser.Scene {
     arenaEvents?.off('hud:update', this.handleHudUpdate, this);
     arenaEvents?.off('hud:levelup', this.handleHudLevelUp, this);
     arenaEvents?.off('hud:pause', this.handleHudPause, this);
+    arenaEvents?.off('hud:bossAlert', this.handleBossAlert, this);
+    arenaEvents?.off('hud:gameover', this.handleHudGameOver, this);
 
     this.scale.off(Phaser.Scale.Events.RESIZE, this.handleResize, this);
 
@@ -160,6 +182,8 @@ export class HUDScene extends Phaser.Scene {
 
     this.destroyDraftModal();
     this.destroyPauseModal();
+    this.destroyGameOverModal();
+    this.destroyBossBanner();
   }
 
   private createXpBar(): void {
@@ -246,7 +270,7 @@ export class HUDScene extends Phaser.Scene {
       '⏸',
       0xff2a6d,
       () => {
-        if (this.activeDraft) {
+        if (this.activeDraft || this.activeGameOver) {
           return;
         }
         if (this.isPausedModalOpen) {
@@ -359,10 +383,15 @@ export class HUDScene extends Phaser.Scene {
     this.layoutAll(gameSize.width, gameSize.height);
     this.renderHudState();
 
-    if (this.activeDraft) {
+    if (this.activeGameOver) {
+      this.rebuildGameOverModal();
+    } else if (this.activeDraft) {
       this.rebuildDraftModal();
     } else if (this.isPausedModalOpen) {
       this.rebuildPauseModal();
+    }
+    if (this.bossBannerContainer) {
+      this.bossBannerContainer.setPosition(gameSize.width * 0.5, 92);
     }
   }
 
@@ -410,10 +439,85 @@ export class HUDScene extends Phaser.Scene {
   }
 
   private handleHudPause(): void {
-    if (this.activeDraft || this.isPausedModalOpen) {
+    if (this.activeDraft || this.activeGameOver || this.isPausedModalOpen) {
       return;
     }
     this.openPauseModal();
+  }
+
+  private handleBossAlert(): void {
+    this.destroyBossBanner();
+
+    const w = this.scale.width;
+    const bannerW = Math.min(380, w - 32);
+    const container = this.add.container(w * 0.5, 92).setDepth(230);
+    this.bossBannerContainer = container;
+
+    const bg = this.add.graphics();
+    bg.fillStyle(0x280412, 0.92);
+    bg.fillRoundedRect(-bannerW * 0.5, -20, bannerW, 40, 8);
+    bg.lineStyle(2, 0xff2a6d, 1);
+    bg.strokeRoundedRect(-bannerW * 0.5, -20, bannerW, 40, 8);
+
+    const text = this.add
+      .text(0, 0, '⚠ SECTOR BOSS INCOMING', {
+        fontFamily: FONT_MONO,
+        fontSize: w < 440 ? '14px' : '17px',
+        fontStyle: 'bold',
+        color: '#FFB800',
+        stroke: '#07090F',
+        strokeThickness: 4,
+      })
+      .setOrigin(0.5);
+
+    container.add([bg, text]);
+
+    this.tweens.add({
+      targets: container,
+      alpha: 0.25,
+      duration: 210,
+      yoyo: true,
+      repeat: 6,
+      ease: 'Sine.easeInOut',
+      onComplete: () => {
+        if (!container.scene) {
+          return;
+        }
+        this.tweens.add({
+          targets: container,
+          alpha: 0,
+          duration: 300,
+          onComplete: () => this.destroyBossBanner(),
+        });
+      },
+    });
+  }
+
+  private destroyBossBanner(): void {
+    if (this.bossBannerContainer) {
+      this.bossBannerContainer.destroy(true);
+      this.bossBannerContainer = undefined;
+    }
+  }
+
+  private handleHudGameOver(payload: HudGameOverPayload): void {
+    if (this.activeDraft) {
+      this.activeDraft = null;
+      this.destroyDraftModal();
+    }
+    if (this.isPausedModalOpen) {
+      this.isPausedModalOpen = false;
+      this.destroyPauseModal();
+    }
+
+    this.activeGameOver = {
+      wave: payload.wave,
+      kills: payload.kills,
+      shards: payload.shards,
+      reviveAvailable: payload.reviveAvailable,
+      doubleShardsUsed: Boolean(payload.doubleShardsUsed),
+    };
+    this.rebuildGameOverModal();
   }
 
   private renderHudState(): void {
@@ -541,7 +645,7 @@ export class HUDScene extends Phaser.Scene {
   }
 
   private triggerNova(): void {
-    if (this.activeDraft || this.isPausedModalOpen) {
+    if (this.activeDraft || this.activeGameOver || this.isPausedModalOpen) {
       return;
     }
     synthAudio.unlock();
@@ -551,6 +655,7 @@ export class HUDScene extends Phaser.Scene {
   private toggleMute(): void {
     const nextMuted = !synthAudio.isMuted();
     synthAudio.setMuted(nextMuted);
+    saveStore.setMuted(nextMuted);
     this.muteBtn.label.setText(this.getMuteIcon());
     if (this.pauseMuteBtn) {
       this.pauseMuteBtn.label.setText(this.getPauseMuteLabel());
@@ -851,6 +956,148 @@ export class HUDScene extends Phaser.Scene {
     if (this.pauseContainer) {
       this.pauseContainer.destroy(true);
       this.pauseContainer = undefined;
+    }
+  }
+
+  private rebuildGameOverModal(): void {
+    this.destroyGameOverModal();
+    if (!this.activeGameOver) {
+      return;
+    }
+
+    const data = this.activeGameOver;
+    const w = this.scale.width;
+    const h = this.scale.height;
+
+    this.modalBackdrop.setVisible(true);
+    const root = this.add.container(w * 0.5, h * 0.5).setDepth(270);
+    this.gameOverContainer = root;
+
+    const panelW = Math.min(360, w - 32);
+    const panelH = data.reviveAvailable ? 380 : 326;
+
+    const panelBg = this.add.graphics();
+    panelBg.fillStyle(0x09111d, 0.97);
+    panelBg.fillRoundedRect(-panelW * 0.5, -panelH * 0.5, panelW, panelH, 12);
+    panelBg.lineStyle(2.5, 0xff2a6d, 0.95);
+    panelBg.strokeRoundedRect(-panelW * 0.5, -panelH * 0.5, panelW, panelH, 12);
+
+    const title = this.add
+      .text(0, -panelH * 0.5 + 32, 'GAME OVER', {
+        fontFamily: FONT_MONO,
+        fontSize: '26px',
+        fontStyle: 'bold',
+        color: '#FF2A6D',
+        stroke: '#04060C',
+        strokeThickness: 4,
+      })
+      .setOrigin(0.5);
+
+    const stats: Array<[string, string, string]> = [
+      ['FINAL WAVE', `${data.wave}`, '#00F0FF'],
+      ['KILLS', `${data.kills}`, '#E8FCFF'],
+      ['SHARDS EARNED', `◆ ${data.shards}`, '#FFB800'],
+    ];
+
+    root.add([panelBg, title]);
+
+    const statsTopY = -panelH * 0.5 + 78;
+    stats.forEach(([label, val, color], idx) => {
+      const sy = statsTopY + idx * 30;
+      const left = this.add
+        .text(-panelW * 0.5 + 28, sy, label, {
+          fontFamily: FONT_MONO,
+          fontSize: '13px',
+          color: '#9CC7D8',
+        })
+        .setOrigin(0, 0.5);
+      const right = this.add
+        .text(panelW * 0.5 - 28, sy, val, {
+          fontFamily: FONT_MONO,
+          fontSize: '15px',
+          fontStyle: 'bold',
+          color,
+        })
+        .setOrigin(1, 0.5);
+      root.add([left, right]);
+    });
+
+    const btnW = panelW - 48;
+    let btnY = statsTopY + stats.length * 30 + 26;
+
+    if (data.reviveAvailable) {
+      const reviveBtn = this.createActionButton(
+        0,
+        btnY,
+        btnW,
+        44,
+        '⚡ REVIVE (AD)',
+        0x00e676,
+        () => {
+          this.activeGameOver = null;
+          this.destroyGameOverModal();
+          this.modalBackdrop.setVisible(false);
+          this.arenaScene?.events.emit('arena:revive');
+        },
+        275,
+        '15px'
+      );
+      root.add(reviveBtn.container);
+      btnY += 54;
+    }
+
+    const canDouble = !data.doubleShardsUsed && data.shards > 0;
+    const doubleBtn = this.createActionButton(
+      0,
+      btnY,
+      btnW,
+      44,
+      data.doubleShardsUsed ? '◆ 2× SHARDS CLAIMED' : '◆ 2× SHARDS (AD)',
+      canDouble ? 0xffb800 : 0x455a64,
+      () => {
+        if (!this.activeGameOver || this.activeGameOver.doubleShardsUsed || this.activeGameOver.shards <= 0) {
+          return;
+        }
+        this.activeGameOver.doubleShardsUsed = true;
+        this.activeGameOver.shards *= 2;
+        this.arenaScene?.events.emit('arena:doubleShards');
+        synthAudio.playLevelUp();
+        this.rebuildGameOverModal();
+      },
+      275,
+      '14px'
+    );
+    if (!canDouble) {
+      doubleBtn.container.setAlpha(0.55);
+    }
+    root.add(doubleBtn.container);
+    btnY += 54;
+
+    const hangarBtn = this.createActionButton(
+      0,
+      btnY,
+      btnW,
+      44,
+      '⚙ HANGAR',
+      0x00f0ff,
+      () => {
+        this.activeGameOver = null;
+        this.destroyGameOverModal();
+        this.modalBackdrop.setVisible(false);
+        this.scene.stop('ArenaScene');
+        this.scene.stop('HUDScene');
+        this.scene.start('TitleScene');
+      },
+      275,
+      '15px'
+    );
+    root.add(hangarBtn.container);
+  }
+
+  private destroyGameOverModal(): void {
+    if (this.gameOverContainer) {
+      this.gameOverContainer.destroy(true);
+      this.gameOverContainer = undefined;
     }
   }
 }
