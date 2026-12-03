@@ -22,56 +22,17 @@ export const TEXTURE_KEYS = {
 
 export type TextureKey = (typeof TEXTURE_KEYS)[keyof typeof TEXTURE_KEYS];
 
-interface OrbitingPreview {
-  sprite: Phaser.GameObjects.Image;
-  baseAngle: number;
-  radius: number;
-  bobPhase: number;
-}
-
 /**
- * Generates all procedural neon textures and renders a Part 1 verification preview.
+ * Generates all procedural neon textures and transitions into ArenaScene.
  */
 export class BootScene extends Phaser.Scene {
-  private gridGraphics?: Phaser.GameObjects.Graphics;
-  private statusText?: Phaser.GameObjects.Text;
-  private subtitleText?: Phaser.GameObjects.Text;
-  private playerPreview?: Phaser.GameObjects.Image;
-  private enemyPreviews: OrbitingPreview[] = [];
-
   constructor() {
     super({ key: 'BootScene' });
   }
 
   create(): void {
     this.generateAllTextures();
-    this.createPreviewStage();
-
-    this.scale.on(Phaser.Scale.Events.RESIZE, this.handleResize, this);
-    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
-      this.scale.off(Phaser.Scale.Events.RESIZE, this.handleResize, this);
-    });
-  }
-
-  update(time: number, delta: number): void {
-    const dt = delta / 1000;
-    if (this.playerPreview) {
-      this.playerPreview.rotation += dt * 1.15;
-    }
-
-    const cx = this.scale.width * 0.5;
-    const cy = this.scale.height * 0.52;
-    const t = time * 0.001;
-
-    for (const item of this.enemyPreviews) {
-      const angle = item.baseAngle + t * 0.45;
-      const bob = Math.sin(t * 2.2 + item.bobPhase) * 6;
-      item.sprite.setPosition(
-        cx + Math.cos(angle) * item.radius,
-        cy + Math.sin(angle) * item.radius + bob
-      );
-      item.sprite.rotation = angle + Math.PI * 0.5;
-    }
+    this.scene.start('ArenaScene');
   }
 
   private createTexture(
@@ -515,96 +476,5 @@ export class BootScene extends Phaser.Scene {
         g.fillCircle(8, 8, radius);
       }
     });
-  }
-
-  private createPreviewStage(): void {
-    this.gridGraphics = this.add.graphics();
-    this.drawGrid(this.scale.width, this.scale.height);
-
-    const cx = this.scale.width * 0.5;
-    const cy = this.scale.height * 0.52;
-
-    this.statusText = this.add
-      .text(cx, 56, 'NEON CORE INITIALIZED', {
-        fontFamily: '"Courier New", monospace',
-        fontSize: '26px',
-        fontStyle: 'bold',
-        color: '#00F0FF',
-        letterSpacing: 4,
-      })
-      .setOrigin(0.5);
-
-    this.subtitleText = this.add
-      .text(cx, 88, '17 PROCEDURAL TEXTURES READY', {
-        fontFamily: '"Courier New", monospace',
-        fontSize: '13px',
-        color: '#7CEEFF',
-        letterSpacing: 2,
-      })
-      .setOrigin(0.5);
-
-    this.playerPreview = this.add
-      .image(cx, cy, TEXTURE_KEYS.player_ship)
-      .setScale(1.65);
-
-    const enemyKeys: TextureKey[] = [
-      TEXTURE_KEYS.enemy_swarmer,
-      TEXTURE_KEYS.enemy_charger,
-      TEXTURE_KEYS.enemy_sniper,
-      TEXTURE_KEYS.enemy_splitter,
-      TEXTURE_KEYS.enemy_tank,
-      TEXTURE_KEYS.enemy_boss,
-    ];
-
-    const orbitRadius = Math.max(120, Math.min(this.scale.width, this.scale.height) * 0.24);
-    this.enemyPreviews = enemyKeys.map((key, index) => {
-      const baseAngle = (index * Math.PI * 2) / enemyKeys.length;
-      const sprite = this.add.image(
-        cx + Math.cos(baseAngle) * orbitRadius,
-        cy + Math.sin(baseAngle) * orbitRadius,
-        key
-      );
-      return {
-        sprite,
-        baseAngle,
-        radius: orbitRadius,
-        bobPhase: index * 0.9,
-      };
-    });
-  }
-
-  private drawGrid(width: number, height: number): void {
-    if (!this.gridGraphics) {
-      return;
-    }
-    const g = this.gridGraphics;
-    g.clear();
-    g.fillStyle(0x07090f, 1);
-    g.fillRect(0, 0, width, height);
-
-    const spacing = 48;
-    g.lineStyle(1, 0x0f2236, 0.75);
-    for (let x = 0; x <= width; x += spacing) {
-      g.lineBetween(x, 0, x, height);
-    }
-    for (let y = 0; y <= height; y += spacing) {
-      g.lineBetween(0, y, width, y);
-    }
-  }
-
-  private handleResize(gameSize: Phaser.Structs.Size): void {
-    const { width, height } = gameSize;
-    this.drawGrid(width, height);
-
-    const cx = width * 0.5;
-    const cy = height * 0.52;
-    this.statusText?.setPosition(cx, 56);
-    this.subtitleText?.setPosition(cx, 88);
-    this.playerPreview?.setPosition(cx, cy);
-
-    const orbitRadius = Math.max(120, Math.min(width, height) * 0.24);
-    for (const item of this.enemyPreviews) {
-      item.radius = orbitRadius;
-    }
   }
 }
