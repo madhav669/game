@@ -267,7 +267,9 @@ export class WeaponSystem {
       sprite.destroy();
     }
     this.orbitalSprites.length = 0;
-    this.playerBullets.clear(true, true);
+    if (this.playerBullets?.children) {
+      this.playerBullets.clear(true, true);
+    }
   }
 
   private getCooldownMs(id: WeaponId, level: number): number {

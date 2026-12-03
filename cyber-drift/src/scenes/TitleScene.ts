@@ -632,9 +632,12 @@ export class TitleScene extends Phaser.Scene {
     panelW: number,
     panelH: number
   ): void {
+    const compact = panelW < 450;
     const startY = -panelH * 0.5 + 66;
     const rowW = panelW - 32;
     const rowH = Math.min(92, (panelH - 94) / Math.max(1, state.dailyMissions.length));
+    const btnW = compact ? 84 : 96;
+    const contentW = rowW - btnW - 34;
 
     state.dailyMissions.forEach((mission, idx) => {
       const ry = startY + idx * rowH + rowH * 0.5;
@@ -654,9 +657,10 @@ export class TitleScene extends Phaser.Scene {
       const title = this.add
         .text(-rowW * 0.5 + 14, ry - 18, mission.title, {
           fontFamily: FONT_MONO,
-          fontSize: panelW < 450 ? '12px' : '14px',
+          fontSize: compact ? '11px' : '14px',
           fontStyle: 'bold',
           color: '#FFFFFF',
+          wordWrap: { width: contentW },
         })
         .setOrigin(0, 0.5);
 
@@ -664,17 +668,17 @@ export class TitleScene extends Phaser.Scene {
         .text(
           -rowW * 0.5 + 14,
           ry + 4,
-          `PROGRESS: ${mission.progress}/${mission.target}   REWARD: +${mission.rewardShards}◆  +${mission.rewardGems}💎`,
+          `${mission.progress}/${mission.target}  •  +${mission.rewardShards}◆  +${mission.rewardGems}💎`,
           {
             fontFamily: FONT_MONO,
-            fontSize: panelW < 450 ? '10px' : '11px',
+            fontSize: compact ? '10px' : '11px',
             color: '#9CC7D8',
           }
         )
         .setOrigin(0, 0.5);
 
       // Progress bar
-      const barW = Math.max(120, rowW - 150);
+      const barW = Math.max(100, contentW);
       const ratio = mission.target > 0 ? Math.min(1, mission.progress / mission.target) : 0;
       card.fillStyle(0x060d17, 1);
       card.fillRoundedRect(-rowW * 0.5 + 14, ry + 18, barW, 8, 3);
@@ -685,9 +689,9 @@ export class TitleScene extends Phaser.Scene {
 
       const btnLabel = mission.claimed ? 'CLAIMED' : canClaim ? 'CLAIM' : 'ACTIVE';
       const btn = this.createNeonButton(
-        rowW * 0.5 - 58,
+        rowW * 0.5 - btnW * 0.5 - 10,
         ry,
-        96,
+        btnW,
         36,
         btnLabel,
         canClaim ? 0x00e676 : 0x3b4d5e,
@@ -696,7 +700,7 @@ export class TitleScene extends Phaser.Scene {
             synthAudio.playLevelUp();
           }
         },
-        '12px',
+        compact ? '11px' : '12px',
         !canClaim
       );
 
@@ -789,6 +793,7 @@ export class TitleScene extends Phaser.Scene {
           fontFamily: FONT_MONO,
           fontSize: compact ? '9px' : '11px',
           color: '#9CC7D8',
+          wordWrap: { width: rowW - btnW - 28 },
         })
         .setOrigin(0, 0.5);
 
