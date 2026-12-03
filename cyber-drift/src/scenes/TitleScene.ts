@@ -6,6 +6,8 @@ import {
   getHangarUpgradeCost,
   getShipSkin,
 } from '../config/upgrades';
+import { adService } from '../services/AdService';
+import { BillingService, billingService } from '../services/BillingService';
 import { saveStore, type SaveData } from '../state/SaveStore';
 import { TEXTURE_KEYS } from './BootScene';
 
@@ -447,9 +449,9 @@ export class TitleScene extends Phaser.Scene {
     root.add(bg);
 
     const titleMap: Record<Exclude<OverlayTab, null>, string> = {
-      hangar: 'HANGAR // SHIP SYSTEMS & SKINS',
-      missions: 'DAILY MISSIONS',
-      shop: 'CYBER ARMORY // SHOP',
+      hangar: 'HANGAR',
+      missions: 'MISSIONS',
+      shop: 'CYBER SHOP',
     };
 
     const state = saveStore.getState();
@@ -525,8 +527,10 @@ export class TitleScene extends Phaser.Scene {
         })
         .setOrigin(0, 0.5);
 
+      const bonusLabel =
+        panelW < 460 ? upg.bonusPerLevel : `${upg.bonusPerLevel} · ${upg.description}`;
       const bonus = this.add
-        .text(-rowW * 0.5 + 12, ry + 10, `${upg.bonusPerLevel} · ${upg.description}`, {
+        .text(-rowW * 0.5 + 12, ry + 10, bonusLabel, {
           fontFamily: FONT_MONO,
           fontSize: '10px',
           color: '#7FB3C8',
@@ -590,7 +594,7 @@ export class TitleScene extends Phaser.Scene {
       const name = this.add
         .text(cx, cardY + 6, skin.name, {
           fontFamily: FONT_MONO,
-          fontSize: panelW < 450 ? '9px' : '10px',
+          fontSize: panelW < 450 ? '8px' : '10px',
           fontStyle: 'bold',
           color: skin.accent,
         })
@@ -706,84 +710,136 @@ export class TitleScene extends Phaser.Scene {
     panelW: number,
     panelH: number
   ): void {
-    const items = [
-      {
-        title: 'REMOVE INTERSTITIAL ADS',
-        desc: state.entitlements.noAds ? 'ACTIVE ENTITLEMENT' : 'AdMob / Play Billing Hook (Part 6)',
-        tag: state.entitlements.noAds ? 'OWNED' : 'COMING SOON',
-        color: 0x00f0ff,
-      },
-      {
-        title: '2× PERMANENT SHARDS',
-        desc: state.entitlements.coin2x ? 'ACTIVE ENTITLEMENT' : 'Doubles all run Shard payouts forever',
-        tag: state.entitlements.coin2x ? 'OWNED' : 'COMING SOON',
-        color: 0xffb800,
-      },
-      {
-        title: 'CYBER GEM PACK (120 💎)',
-        desc: 'Unlock ship skins and tactical boosts',
-        tag: 'COMING SOON',
-        color: 0xb537f2,
-      },
-    ];
+    const compact = panelW < 450;
+    const rowW = panelW - 28;
+    const topY = -panelH * 0.5 + 52;
+    const footerY = panelH * 0.5 - 28;
 
-    const rowW = panelW - 40;
-    const startY = -panelH * 0.5 + 88;
-    const rowH = 90;
+    const utilH = 38;
+    const utilGap = 10;
+    const utilBtnW = (rowW - utilGap) * 0.5;
+    const utilY = topY + utilH * 0.5;
 
-    items.forEach((item, idx) => {
-      const ry = startY + idx * (rowH + 14) + rowH * 0.5;
+    const watchAdBtn = this.createNeonButton(
+      -(utilBtnW + utilGap) * 0.5,
+      utilY,
+      utilBtnW,
+      utilH,
+      '🎬 WATCH AD (+20 💎)',
+      0x00f0ff,
+      () => {
+        void adService.showRewardedAd(() => {
+          saveStore.addGems(20);
+          synthAudio.playPickup(6);
+        });
+      },
+      compact ? '10px' : '11px'
+    );
+
+    const canExchange = state.gems >= 50;
+    const exchangeBtn = this.createNeonButton(
+      (utilBtnW + utilGap) * 0.5,
+      utilY,
+      utilBtnW,
+      utilH,
+      '50 💎 → 800 ◆ SHARDS',
+      canExchange ? 0xffb800 : 0x3b4d5e,
+      () => {
+        if (billingService.exchangeGemsForShards(50, 800)) {
+          synthAudio.playPickup(5);
+        }
+      },
+      compact ? '10px' : '11px',
+      !canExchange
+    );
+    root.add([watchAdBtn.container, exchangeBtn.container]);
+
+    const catalog = BillingService.getCatalog();
+    const listTop = topY + utilH + 10;
+    const listBottom = footerY - 26;
+    const cardGap = 6;
+    const cardH = Math.max(
+      46,
+      Math.min(68, (listBottom - listTop - cardGap * (catalog.length - 1)) / catalog.length)
+    );
+    const btnW = compact ? 86 : 104;
+
+    catalog.forEach((product, idx) => {
+      const owned = billingService.isOwned(product.sku, state);
+      const ry = listTop + idx * (cardH + cardGap) + cardH * 0.5;
+
       const box = this.add.graphics();
-      box.fillStyle(0x0d1b2e, 0.92);
-      box.fillRoundedRect(-rowW * 0.5, ry - rowH * 0.5, rowW, rowH, 8);
-      box.lineStyle(1.5, item.color, 0.75);
-      box.strokeRoundedRect(-rowW * 0.5, ry - rowH * 0.5, rowW, rowH, 8);
+      box.fillStyle(owned ? 0x102438 : 0x0d1b2e, 0.94);
+      box.fillRoundedRect(-rowW * 0.5, ry - cardH * 0.5, rowW, cardH, 8);
+      box.lineStyle(owned ? 2 : 1.5, owned ? 0x00e676 : product.accentColor, owned ? 0.95 : 0.75);
+      box.strokeRoundedRect(-rowW * 0.5, ry - cardH * 0.5, rowW, cardH, 8);
 
-      const t = this.add
-        .text(-rowW * 0.5 + 14, ry - 14, item.title, {
+      const titleLabel = owned ? `${product.title}  [ACTIVE]` : product.title;
+      const titleText = this.add
+        .text(-rowW * 0.5 + 12, ry - cardH * 0.18, titleLabel, {
           fontFamily: FONT_MONO,
-          fontSize: '14px',
+          fontSize: compact ? '11px' : '13px',
           fontStyle: 'bold',
-          color: '#FFFFFF',
+          color: owned ? '#00E676' : '#FFFFFF',
         })
         .setOrigin(0, 0.5);
 
-      const d = this.add
-        .text(-rowW * 0.5 + 14, ry + 12, item.desc, {
+      const descText = this.add
+        .text(-rowW * 0.5 + 12, ry + cardH * 0.2, product.description, {
           fontFamily: FONT_MONO,
-          fontSize: '11px',
+          fontSize: compact ? '9px' : '11px',
           color: '#9CC7D8',
         })
         .setOrigin(0, 0.5);
 
-      const hookBtn = this.createNeonButton(
-        rowW * 0.5 - 70,
+      const buyBtn = this.createNeonButton(
+        rowW * 0.5 - btnW * 0.5 - 8,
         ry,
-        118,
-        36,
-        item.tag,
-        item.color,
+        btnW,
+        Math.min(34, cardH - 12),
+        owned ? 'OWNED' : product.price,
+        owned ? 0x00e676 : product.accentColor,
         () => {
-          synthAudio.playPickup(2);
+          void billingService.purchaseProduct(product.sku).then((ok) => {
+            if (ok) {
+              synthAudio.playLevelUp();
+            }
+          });
         },
-        '11px',
-        true
+        compact ? '11px' : '12px',
+        owned
       );
 
-      root.add([box, t, d, hookBtn.container]);
+      root.add([box, titleText, descText, buyBtn.container]);
     });
 
+    const footerBtnW = (rowW - 12) * 0.5;
+    const restoreBtn = this.createNeonButton(
+      -(footerBtnW + 12) * 0.5,
+      footerY,
+      footerBtnW,
+      36,
+      'RESTORE PURCHASES',
+      0xb537f2,
+      () => {
+        void billingService.restorePurchases().then((restored) => {
+          synthAudio.playPickup(restored.length > 0 ? 6 : 2);
+        });
+      },
+      compact ? '10px' : '12px'
+    );
+
     const backBtn = this.createNeonButton(
-      0,
-      panelH * 0.5 - 38,
-      160,
-      40,
+      (footerBtnW + 12) * 0.5,
+      footerY,
+      footerBtnW,
+      36,
       'BACK TO HANGAR',
       0x00f0ff,
       () => this.closeOverlay(),
-      '13px'
+      compact ? '10px' : '12px'
     );
-    root.add(backBtn.container);
+    root.add([restoreBtn.container, backBtn.container]);
   }
 
   private createNeonButton(
@@ -808,17 +864,18 @@ export class TitleScene extends Phaser.Scene {
       })
       .setOrigin(0.5);
 
-    container.add([bg, label]);
+    const hitZone = this.add.zone(0, 0, width, height);
+    container.add([bg, label, hitZone]);
     container.setSize(width, height);
 
     const btn: NeonButton = { container, bg, label, width, height, color, disabled };
     this.drawNeonButton(btn, false);
 
     if (!disabled) {
-      container.setInteractive({ useHandCursor: true });
-      container.on(Phaser.Input.Events.POINTER_OVER, () => this.drawNeonButton(btn, true));
-      container.on(Phaser.Input.Events.POINTER_OUT, () => this.drawNeonButton(btn, false));
-      container.on(Phaser.Input.Events.POINTER_DOWN, () => {
+      hitZone.setInteractive({ useHandCursor: true });
+      hitZone.on(Phaser.Input.Events.POINTER_OVER, () => this.drawNeonButton(btn, true));
+      hitZone.on(Phaser.Input.Events.POINTER_OUT, () => this.drawNeonButton(btn, false));
+      hitZone.on(Phaser.Input.Events.POINTER_DOWN, () => {
         synthAudio.unlock();
         onClick();
       });

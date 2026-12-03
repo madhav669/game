@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { synthAudio } from '../audio/SynthAudio';
 import type { DraftOption } from '../entities/ArenaProps';
+import { adService } from '../services/AdService';
 import { saveStore } from '../state/SaveStore';
 
 export interface HudUpdatePayload {
@@ -94,6 +95,7 @@ export class HUDScene extends Phaser.Scene {
   private activeDraft: HudLevelUpPayload | null = null;
   private activeGameOver: HudGameOverPayload | null = null;
   private isPausedModalOpen = false;
+  private isAdPending = false;
   private escKeyHandler?: (event: KeyboardEvent) => void;
   private novaKeyHandler?: (event: KeyboardEvent) => void;
 
@@ -105,6 +107,7 @@ export class HUDScene extends Phaser.Scene {
     this.activeDraft = null;
     this.activeGameOver = null;
     this.isPausedModalOpen = false;
+    this.isAdPending = false;
     this.arenaScene = this.scene.get('ArenaScene');
 
     this.createXpBar();
@@ -743,7 +746,7 @@ export class HUDScene extends Phaser.Scene {
     const currentShards = draft.shards ?? this.latestState.shards;
     const canAfford = currentShards >= rerollCost;
     const rerollLabel =
-      rerollCost > 0 ? `🎲 REROLL (${rerollCost}◆)` : '🎲 REROLL (FREE)';
+      rerollCost > 0 ? `🎲 REROLL (AD · ${rerollCost}◆)` : '🎲 REROLL (AD)';
     const rerollY = compact
       ? Math.min(h - 36, headerY + 56 + cards.length * (cardH + gap) + 18)
       : Math.min(h - 48, h * 0.5 + cardH * 0.5 + 48);
@@ -751,15 +754,22 @@ export class HUDScene extends Phaser.Scene {
     const rerollBtn = this.createActionButton(
       w * 0.5,
       rerollY,
-      210,
+      230,
       40,
       rerollLabel,
       canAfford ? 0xffb800 : 0x455a64,
       () => {
-        if (!canAfford) {
+        if (!canAfford || this.isAdPending) {
           return;
         }
-        this.arenaScene?.events.emit('arena:rerollDraft');
+        this.isAdPending = true;
+        void adService
+          .showRewardedAd(() => {
+            this.arenaScene?.events.emit('arena:rerollDraft');
+          })
+          .finally(() => {
+            this.isAdPending = false;
+          });
       },
       265,
       '14px'
@@ -1034,10 +1044,20 @@ export class HUDScene extends Phaser.Scene {
         '⚡ REVIVE (AD)',
         0x00e676,
         () => {
-          this.activeGameOver = null;
-          this.destroyGameOverModal();
-          this.modalBackdrop.setVisible(false);
-          this.arenaScene?.events.emit('arena:revive');
+          if (this.isAdPending || !this.activeGameOver?.reviveAvailable) {
+            return;
+          }
+          this.isAdPending = true;
+          void adService
+            .showRewardedAd(() => {
+              this.activeGameOver = null;
+              this.destroyGameOverModal();
+              this.modalBackdrop.setVisible(false);
+              this.arenaScene?.events.emit('arena:revive');
+            })
+            .finally(() => {
+              this.isAdPending = false;
+            });
         },
         275,
         '15px'
@@ -1055,14 +1075,29 @@ export class HUDScene extends Phaser.Scene {
       data.doubleShardsUsed ? '◆ 2× SHARDS CLAIMED' : '◆ 2× SHARDS (AD)',
       canDouble ? 0xffb800 : 0x455a64,
       () => {
-        if (!this.activeGameOver || this.activeGameOver.doubleShardsUsed || this.activeGameOver.shards <= 0) {
+        if (
+          this.isAdPending ||
+          !this.activeGameOver ||
+          this.activeGameOver.doubleShardsUsed ||
+          this.activeGameOver.shards <= 0
+        ) {
           return;
         }
-        this.activeGameOver.doubleShardsUsed = true;
-        this.activeGameOver.shards *= 2;
-        this.arenaScene?.events.emit('arena:doubleShards');
-        synthAudio.playLevelUp();
-        this.rebuildGameOverModal();
+        this.isAdPending = true;
+        void adService
+          .showRewardedAd(() => {
+            if (!this.activeGameOver || this.activeGameOver.doubleShardsUsed) {
+              return;
+            }
+            this.activeGameOver.doubleShardsUsed = true;
+            this.activeGameOver.shards *= 2;
+            this.arenaScene?.events.emit('arena:doubleShards');
+            synthAudio.playLevelUp();
+            this.rebuildGameOverModal();
+          })
+          .finally(() => {
+            this.isAdPending = false;
+          });
       },
       275,
       '14px'
@@ -1081,6 +1116,7 @@ export class HUDScene extends Phaser.Scene {
       '⚙ HANGAR',
       0x00f0ff,
       () => {
+        void adService.showInterstitial();
         this.activeGameOver = null;
         this.destroyGameOverModal();
         this.modalBackdrop.setVisible(false);

@@ -56,15 +56,17 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     scene: Phaser.Scene,
     x: number,
     y: number,
-    kind: EnemyKind = 'swarmer'
+    kind?: EnemyKind | null
   ) {
-    super(scene, x, y, ENEMY_CONFIGS[kind].textureKey);
+    const resolvedKind: EnemyKind =
+      kind && kind in ENEMY_CONFIGS ? kind : 'swarmer';
+    super(scene, x, y, ENEMY_CONFIGS[resolvedKind].textureKey);
 
     scene.add.existing(this);
     scene.physics.add.existing(this);
 
     this.setDepth(8);
-    this.initEnemy(kind, 1, 1);
+    this.initEnemy(resolvedKind, 1, 1);
   }
 
   /**
