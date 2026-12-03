@@ -1,9 +1,19 @@
 import Phaser from 'phaser';
 import { synthAudio } from '../audio/SynthAudio';
 import { ENEMY_CONFIGS, type EnemyKind } from '../config/enemies';
+import type { WeaponId } from '../config/weapons';
+import {
+  ArenaPropsManager,
+  rollDraftChoices,
+  xpForNextLevel,
+  type DraftOption,
+  type PassiveKey,
+  type PickupSprite,
+} from '../entities/ArenaProps';
 import { Enemy } from '../entities/Enemy';
 import { Player } from '../entities/Player';
 import { TEXTURE_KEYS } from './BootScene';
+import type { HudUpdatePayload } from './HUDScene';
 import { VirtualControls } from '../systems/VirtualControls';
 import { WaveDirector } from '../systems/WaveDirector';
 import { WeaponSystem } from '../systems/WeaponSystem';
@@ -11,9 +21,16 @@ import { WeaponSystem } from '../systems/WeaponSystem';
 export const WORLD_SIZE = 1800;
 
 const STARFIELD_TEXTURE_KEY = 'arena_starfield';
+const NOVA_COOLDOWN_MS = 20000;
+const NOVA_HYPER_FIRE_MS = 5000;
+const NOVA_RADIUS = 320;
+const BOOST_DURATION_MS = 2500;
+const BOOST_SPEED_MULT = 1.45;
+const BASE_MAGNET_RADIUS = 115;
+const HUD_EMIT_INTERVAL_MS = 50;
 
 /**
- * Main cyber-arena gameplay scene managing world bounds, wave combat, weapons, and juice.
+ * Main cyber-arena gameplay scene managing world bounds, wave combat, weapons, props, and juice.
  */
 export class ArenaScene extends Phaser.Scene {
   player!: Player;
@@ -22,12 +39,39 @@ export class ArenaScene extends Phaser.Scene {
   enemyBullets!: Phaser.Physics.Arcade.Group;
   waveDirector!: WaveDirector;
   weaponSystem!: WeaponSystem;
+  props!: ArenaPropsManager;
 
-  private hudText!: Phaser.GameObjects.Text;
-  private lastHudKey = '';
   private lastWave = 0;
   private hitStopUntil = 0;
   private isGameOver = false;
+
+  private level = 1;
+  private xp = 0;
+  private shards = 0;
+  private pickupCombo = 0;
+  private lastPickupAt = -9999;
+
+  private baseMoveSpeed = 290;
+  private baseFireRateMult = 1;
+  private magnetRadius = BASE_MAGNET_RADIUS;
+  private passiveLevels: Record<PassiveKey, number> = {
+    maxHp: 0,
+    moveSpeed: 0,
+    crit: 0,
+    magnet: 0,
+    damage: 0,
+  };
+
+  private boostUntil = 0;
+  private lastBoostPadSfxAt = -9999;
+  private boostAuraGraphics?: Phaser.GameObjects.Graphics;
+
+  private lastNovaAt = -NOVA_COOLDOWN_MS;
+  private novaHyperUntil = 0;
+
+  private isLevelUpPending = false;
+  private rerollUsedThisDraft = false;
+  private nextHudEmitAt = 0;
 
   constructor() {
     super({ key: 'ArenaScene' });
@@ -37,7 +81,31 @@ export class ArenaScene extends Phaser.Scene {
     this.isGameOver = false;
     this.hitStopUntil = 0;
     this.lastWave = 0;
-    this.lastHudKey = '';
+
+    this.level = 1;
+    this.xp = 0;
+    this.shards = 0;
+    this.pickupCombo = 0;
+    this.lastPickupAt = -9999;
+
+    this.baseMoveSpeed = 290;
+    this.baseFireRateMult = 1;
+    this.magnetRadius = BASE_MAGNET_RADIUS;
+    this.passiveLevels = {
+      maxHp: 0,
+      moveSpeed: 0,
+      crit: 0,
+      magnet: 0,
+      damage: 0,
+    };
+
+    this.boostUntil = 0;
+    this.lastBoostPadSfxAt = -9999;
+    this.lastNovaAt = -NOVA_COOLDOWN_MS;
+    this.novaHyperUntil = 0;
+    this.isLevelUpPending = false;
+    this.rerollUsedThisDraft = false;
+    this.nextHudEmitAt = 0;
 
     this.physics.world.setBounds(0, 0, WORLD_SIZE, WORLD_SIZE);
     this.input.addPointer(2);
@@ -47,7 +115,10 @@ export class ArenaScene extends Phaser.Scene {
 
     const center = WORLD_SIZE * 0.5;
     this.player = new Player(this, center, center);
+    this.player.moveSpeed = this.baseMoveSpeed;
     this.player.setCollideWorldBounds(true);
+
+    this.boostAuraGraphics = this.add.graphics().setDepth(9);
 
     this.cameras.main.setBounds(0, 0, WORLD_SIZE, WORLD_SIZE);
     this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
@@ -66,15 +137,27 @@ export class ArenaScene extends Phaser.Scene {
 
     this.waveDirector = new WaveDirector();
     this.weaponSystem = new WeaponSystem(this);
+    this.props = new ArenaPropsManager(this);
     this.controls = new VirtualControls(this, () => this.handleDashInput());
 
     this.setupAudioUnlock();
     this.setupCollisions();
-    this.createTempHud();
-    this.updateTempHud();
+    this.setupHudEvents();
+
+    this.scene.launch('HUDScene');
+    this.emitHudUpdate(this.time.now, true);
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.events.off('arena:pickDraft', this.handlePickDraft, this);
+      this.events.off('arena:rerollDraft', this.handleRerollDraft, this);
+      this.events.off('hud:nova', this.handleNova, this);
+      this.props.destroy();
       this.weaponSystem.destroy();
+      this.boostAuraGraphics?.destroy();
+      this.boostAuraGraphics = undefined;
+      if (this.scene.isActive('HUDScene') || this.scene.isPaused('HUDScene')) {
+        this.scene.stop('HUDScene');
+      }
     });
   }
 
@@ -96,6 +179,17 @@ export class ArenaScene extends Phaser.Scene {
     const dt = Math.min(delta, 50) / 1000;
     const move = this.controls.getMoveVector();
 
+    const isBoosted = time < this.boostUntil;
+    this.player.moveSpeed = isBoosted
+      ? this.baseMoveSpeed * BOOST_SPEED_MULT
+      : this.baseMoveSpeed;
+    this.updateBoostAura(time, isBoosted);
+
+    const isHyperFire = time < this.novaHyperUntil;
+    this.weaponSystem.fireRateMult = isHyperFire
+      ? this.baseFireRateMult * 2
+      : this.baseFireRateMult;
+
     this.player.updateMovement(time, dt, move.x, move.y);
     this.controls.updateDashButton(this.player.getDashCooldownRatio(time));
 
@@ -109,6 +203,7 @@ export class ArenaScene extends Phaser.Scene {
     }
 
     this.updateEnemyBullets(time);
+    this.props.updatePickups(dt, this.player.x, this.player.y, this.magnetRadius);
 
     this.weaponSystem.update(
       time,
@@ -119,7 +214,8 @@ export class ArenaScene extends Phaser.Scene {
         this.damageEnemy(enemy, damage, isCrit, kbX, kbY)
     );
 
-    this.updateTempHud();
+    this.checkPendingLevelUp();
+    this.emitHudUpdate(time);
   }
 
   private setupAudioUnlock(): void {
@@ -132,6 +228,8 @@ export class ArenaScene extends Phaser.Scene {
 
   private setupCollisions(): void {
     this.physics.add.collider(this.enemies, this.enemies);
+    this.physics.add.collider(this.player, this.props.pillars);
+    this.physics.add.collider(this.enemies, this.props.pillars);
 
     this.physics.add.overlap(
       this.weaponSystem.playerBullets,
@@ -146,6 +244,45 @@ export class ArenaScene extends Phaser.Scene {
         );
       }
     );
+
+    this.physics.add.overlap(
+      this.weaponSystem.playerBullets,
+      this.props.barrels,
+      (bulletObj, barrelObj) => {
+        const bullet = bulletObj as Phaser.Physics.Arcade.Sprite;
+        const barrel = barrelObj as Phaser.Physics.Arcade.Sprite;
+        if (!bullet.active || !barrel.active) {
+          return;
+        }
+        const detonated = this.props.detonateBarrel(
+          barrel,
+          this.waveDirector.wave,
+          this.getActiveEnemies(),
+          (enemy, damage, isCrit, kbX, kbY) =>
+            this.damageEnemy(enemy, damage, isCrit, kbX, kbY)
+        );
+        if (detonated && bullet.texture?.key !== TEXTURE_KEYS.bullet_saw) {
+          bullet.disableBody(true, true);
+        }
+      }
+    );
+
+    this.physics.add.overlap(this.player, this.props.boostPads, () => {
+      if (!this.player.active || this.isGameOver) {
+        return;
+      }
+      const now = this.time.now;
+      this.boostUntil = now + BOOST_DURATION_MS;
+      if (now - this.lastBoostPadSfxAt >= 450) {
+        this.lastBoostPadSfxAt = now;
+        synthAudio.playDash();
+        this.spawnHitSparks(this.player.x, this.player.y, 0x00f0ff, 6);
+      }
+    });
+
+    this.physics.add.overlap(this.player, this.props.pickups, (_playerObj, pickupObj) => {
+      this.handleCollectPickup(pickupObj as PickupSprite, this.time.now);
+    });
 
     this.physics.add.overlap(this.player, this.enemies, (_playerObj, enemyObj) => {
       const enemy = enemyObj as Enemy;
@@ -168,6 +305,12 @@ export class ArenaScene extends Phaser.Scene {
         this.damagePlayer(dmg, this.time.now);
       }
     );
+  }
+
+  private setupHudEvents(): void {
+    this.events.on('arena:pickDraft', this.handlePickDraft, this);
+    this.events.on('arena:rerollDraft', this.handleRerollDraft, this);
+    this.events.on('hud:nova', this.handleNova, this);
   }
 
   private handleDashInput(): void {
@@ -307,6 +450,11 @@ export class ArenaScene extends Phaser.Scene {
       synthAudio.playExplosion();
       this.spawnHitSparks(hitX, hitY, color, 10);
 
+      this.props.spawnPickup(hitX, hitY, 'xp', enemy.xpValue);
+      if (Math.random() < enemy.shardChance) {
+        this.props.spawnPickup(hitX, hitY, 'shard', 1);
+      }
+
       if (kind === 'splitter') {
         this.spawnSplitterMinis(hitX, hitY);
       }
@@ -355,7 +503,7 @@ export class ArenaScene extends Phaser.Scene {
       }
     });
 
-    this.updateTempHud();
+    this.emitHudUpdate(time, true);
 
     if (this.player.hp <= 0) {
       this.handlePlayerDeath();
@@ -472,35 +620,221 @@ export class ArenaScene extends Phaser.Scene {
     });
   }
 
-  private createTempHud(): void {
-    this.hudText = this.add
-      .text(16, 14, '', {
-        fontFamily: '"Courier New", monospace',
-        fontSize: '15px',
-        fontStyle: 'bold',
-        color: '#E8FCFF',
-        stroke: '#07090F',
-        strokeThickness: 4,
-      })
-      .setScrollFactor(0)
-      .setDepth(110);
-  }
-
-  private updateTempHud(): void {
-    const wave = this.waveDirector.wave;
-    const bossTag = this.waveDirector.isBossWave ? ' [BOSS]' : '';
-    const hp = Math.ceil(this.player.hp);
-    const maxHp = Math.ceil(this.player.maxHp);
-    const shield = Math.ceil(this.player.shield);
-    const maxShield = Math.ceil(this.player.maxShield);
-    const key = `${wave}|${bossTag}|${hp}|${maxHp}|${shield}|${maxShield}`;
-    if (key === this.lastHudKey) {
+  private handleCollectPickup(pickup: PickupSprite, time: number): void {
+    if (!pickup.active || !this.player.active || this.isGameOver) {
       return;
     }
-    this.lastHudKey = key;
-    this.hudText.setText(
-      `WAVE ${wave}${bossTag}  |  HP ${hp}/${maxHp}  |  SHIELD ${shield}/${maxShield}`
+
+    const kind = pickup.pickupKind;
+    const value = pickup.pickupValue || 1;
+    pickup.disableBody(true, true);
+
+    if (time - this.lastPickupAt <= 900) {
+      this.pickupCombo = Math.min(14, this.pickupCombo + 1);
+    } else {
+      this.pickupCombo = 0;
+    }
+    this.lastPickupAt = time;
+    synthAudio.playPickup(this.pickupCombo);
+
+    if (kind === 'shard') {
+      this.shards += value;
+    } else {
+      this.xp += value;
+      this.checkPendingLevelUp();
+    }
+
+    this.emitHudUpdate(time, true);
+  }
+
+  private checkPendingLevelUp(): void {
+    if (this.isLevelUpPending || this.isGameOver) {
+      return;
+    }
+    const needed = xpForNextLevel(this.level);
+    if (this.xp < needed) {
+      return;
+    }
+    this.xp -= needed;
+    this.level += 1;
+    this.isLevelUpPending = true;
+    this.rerollUsedThisDraft = false;
+    this.emitLevelUp();
+  }
+
+  private getWeaponLevelsRecord(): Partial<Record<WeaponId, number>> {
+    const record: Partial<Record<WeaponId, number>> = {};
+    for (const [id, lvl] of this.weaponSystem.weapons.entries()) {
+      record[id] = lvl;
+    }
+    return record;
+  }
+
+  private emitLevelUp(): void {
+    const choices = rollDraftChoices(
+      this.getWeaponLevelsRecord(),
+      this.passiveLevels,
+      3
     );
+    const rerollCost = this.rerollUsedThisDraft ? 3 : 0;
+    this.events.emit('hud:levelup', {
+      level: this.level,
+      choices,
+      rerollCost,
+      shards: this.shards,
+    });
+  }
+
+  private handleRerollDraft(): void {
+    if (!this.isLevelUpPending || this.isGameOver) {
+      return;
+    }
+    const cost = this.rerollUsedThisDraft ? 3 : 0;
+    if (this.shards < cost) {
+      return;
+    }
+    this.shards -= cost;
+    this.rerollUsedThisDraft = true;
+    this.emitHudUpdate(this.time.now, true);
+    this.emitLevelUp();
+  }
+
+  private handlePickDraft(option: DraftOption): void {
+    if (option.kind === 'weapon' && option.weaponId) {
+      this.weaponSystem.upgradeWeapon(option.weaponId);
+    } else if (option.kind === 'passive' && option.passiveKey) {
+      const key = option.passiveKey;
+      this.passiveLevels[key] = (this.passiveLevels[key] ?? 0) + 1;
+      switch (key) {
+        case 'maxHp':
+          this.player.maxHp += 25;
+          this.player.hp = Math.min(this.player.maxHp, this.player.hp + 25);
+          break;
+        case 'moveSpeed':
+          this.baseMoveSpeed = Math.round(this.baseMoveSpeed * 1.12);
+          break;
+        case 'crit':
+          this.weaponSystem.critChance = Math.min(
+            0.85,
+            this.weaponSystem.critChance + 0.08
+          );
+          break;
+        case 'magnet':
+          this.magnetRadius = Math.round(this.magnetRadius * 1.35);
+          break;
+        case 'damage':
+          this.weaponSystem.damageMult *= 1.15;
+          break;
+      }
+    }
+
+    this.isLevelUpPending = false;
+    this.emitHudUpdate(this.time.now, true);
+  }
+
+  private handleNova(): void {
+    if (this.isGameOver || !this.player.active || this.isLevelUpPending) {
+      return;
+    }
+    const now = this.time.now;
+    if (now - this.lastNovaAt < NOVA_COOLDOWN_MS) {
+      return;
+    }
+
+    this.lastNovaAt = now;
+    this.novaHyperUntil = now + NOVA_HYPER_FIRE_MS;
+
+    synthAudio.playExplosion();
+    this.cameras.main.shake(220, 0.012);
+    this.spawnNovaVfx(this.player.x, this.player.y);
+
+    const empDamage = 60 + this.waveDirector.wave * 12;
+    const radiusSq = NOVA_RADIUS * NOVA_RADIUS;
+
+    for (const enemy of this.getActiveEnemies()) {
+      const dx = enemy.x - this.player.x;
+      const dy = enemy.y - this.player.y;
+      const distSq = dx * dx + dy * dy;
+      if (distSq > radiusSq) {
+        continue;
+      }
+      const dist = Math.sqrt(distSq) || 1;
+      const push = 420;
+      this.damageEnemy(
+        enemy,
+        empDamage,
+        false,
+        (dx / dist) * push,
+        (dy / dist) * push
+      );
+    }
+
+    this.emitHudUpdate(now, true);
+  }
+
+  private spawnNovaVfx(x: number, y: number): void {
+    const outerRing = this.add
+      .circle(x, y, 22, 0xb537f2, 0.22)
+      .setStrokeStyle(4, 0x00f0ff, 1)
+      .setDepth(16)
+      .setBlendMode(Phaser.BlendModes.ADD);
+
+    this.tweens.add({
+      targets: outerRing,
+      scale: NOVA_RADIUS / 22,
+      alpha: 0,
+      duration: 380,
+      ease: 'Quad.easeOut',
+      onComplete: () => outerRing.destroy(),
+    });
+
+    this.spawnHitSparks(x, y, 0x00f0ff, 14);
+  }
+
+  private updateBoostAura(time: number, isBoosted: boolean): void {
+    const g = this.boostAuraGraphics;
+    if (!g) {
+      return;
+    }
+    g.clear();
+    if (!isBoosted || !this.player.active) {
+      return;
+    }
+    const pulse = 0.55 + Math.sin(time * 0.02) * 0.25;
+    g.lineStyle(3, 0x00f0ff, pulse);
+    g.strokeCircle(this.player.x, this.player.y, 26);
+    g.lineStyle(1.5, 0x00e676, pulse * 0.85);
+    g.strokeCircle(this.player.x, this.player.y, 32);
+  }
+
+  private emitHudUpdate(time: number, force = false): void {
+    if (!force && time < this.nextHudEmitAt) {
+      return;
+    }
+    this.nextHudEmitAt = time + HUD_EMIT_INTERVAL_MS;
+
+    const neededXp = xpForNextLevel(this.level);
+    const novaCooldownRatio = Phaser.Math.Clamp(
+      (time - this.lastNovaAt) / NOVA_COOLDOWN_MS,
+      0,
+      1
+    );
+
+    const payload: HudUpdatePayload = {
+      wave: this.waveDirector.wave,
+      isBossWave: this.waveDirector.isBossWave,
+      level: this.level,
+      xpRatio: neededXp > 0 ? Phaser.Math.Clamp(this.xp / neededXp, 0, 1) : 0,
+      shards: this.shards,
+      hp: this.player.hp,
+      maxHp: this.player.maxHp,
+      shield: this.player.shield,
+      maxShield: this.player.maxShield,
+      novaCooldownRatio,
+      novaActive: time < this.novaHyperUntil,
+    };
+
+    this.events.emit('hud:update', payload);
   }
 
   private createParallaxStarfield(): void {
