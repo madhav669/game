@@ -1,0 +1,22 @@
+import Phaser from 'phaser';
+import { BootScene } from './scenes/BootScene';
+
+const config: Phaser.Types.Core.GameConfig = {
+  type: Phaser.AUTO,
+  parent: 'game-root',
+  backgroundColor: '#07090F',
+  scale: {
+    mode: Phaser.Scale.RESIZE,
+    autoCenter: Phaser.Scale.CENTER_BOTH,
+  },
+  physics: {
+    default: 'arcade',
+    arcade: {
+      gravity: { x: 0, y: 0 },
+      debug: false,
+    },
+  },
+  scene: [BootScene],
+};
+
+export const game = new Phaser.Game(config);

@@ -29,3 +29,6 @@ node_modules/
 google-services.json
 GoogleService-Info.plist
 neon-bastion/screenshot_*.png
+cyber-drift/node_modules/
+cyber-drift/dist/
+cyber-drift/android/
