@@ -84,6 +84,7 @@ export class TitleScene extends Phaser.Scene {
     });
 
     this.scale.on(Phaser.Scale.Events.RESIZE, this.handleResize, this);
+    this.bindKeyboardShortcuts();
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanup, this);
   }
 
@@ -112,7 +113,53 @@ export class TitleScene extends Phaser.Scene {
     this.unsubscribeSave?.();
     this.unsubscribeSave = undefined;
     this.scale.off(Phaser.Scale.Events.RESIZE, this.handleResize, this);
+    if (this.keyHandler) {
+      this.input.keyboard?.off('keydown', this.keyHandler);
+      this.keyHandler = undefined;
+    }
     this.destroyOverlay();
+  }
+
+  private keyHandler?: (event: KeyboardEvent) => void;
+
+  private bindKeyboardShortcuts(): void {
+    const keyboard = this.input.keyboard;
+    if (!keyboard) {
+      return;
+    }
+    this.keyHandler = (event: KeyboardEvent) => {
+      if (event.repeat) {
+        return;
+      }
+      const key = event.key.toLowerCase();
+      if (key === 'escape') {
+        if (this.activeOverlay) {
+          this.closeOverlay();
+        }
+        return;
+      }
+      if (key === 'v') {
+        const nextMuted = !saveStore.getState().muted;
+        saveStore.setMuted(nextMuted);
+        synthAudio.setMuted(nextMuted);
+        return;
+      }
+      if (this.activeOverlay) {
+        return;
+      }
+      if (key === 'enter' || key === ' ') {
+        synthAudio.unlock();
+        synthAudio.playLevelUp();
+        this.scene.start('ArenaScene');
+      } else if (key === 'h') {
+        this.openOverlay('hangar');
+      } else if (key === 'm') {
+        this.openOverlay('missions');
+      } else if (key === 's' || key === 'a') {
+        this.openOverlay('shop');
+      }
+    };
+    keyboard.on('keydown', this.keyHandler);
   }
 
   private createBackground(): void {
@@ -276,7 +323,7 @@ export class TitleScene extends Phaser.Scene {
       0,
       106,
       44,
-      '◈ SHOP',
+      '◈ SUPPLY',
       0xb537f2,
       () => this.openOverlay('shop'),
       '13px'
@@ -284,7 +331,7 @@ export class TitleScene extends Phaser.Scene {
     shopBtn.container.setName('shopBtn');
 
     const controlsHintText = this.add
-      .text(0, 0, 'WASD / ARROWS + SPACE TO DASH  •  DRAG TO STEER', {
+      .text(0, 0, 'WASD + SPACE: PLAY  •  ENTER: DEPLOY  •  [H] HANGAR  [M] MISSIONS  [S] SUPPLY  [V] MUTE', {
         fontFamily: FONT_MONO,
         fontSize: '11px',
         color: '#7398AD',
@@ -370,6 +417,11 @@ export class TitleScene extends Phaser.Scene {
     missionsBtn.setPosition(cx, navY);
     shopBtn.setPosition(cx + (116 + gap) * scaleNav, navY);
 
+    controlsHintText.setText(
+      compact
+        ? 'DRAG LEFT TO STEER  •  TAP DASH / NOVA'
+        : 'WASD + SPACE: PLAY  •  ENTER: DEPLOY  •  [H] HANGAR  [M] MISSIONS  [S] SUPPLY  [V] MUTE'
+    );
     controlsHintText.setFontSize(compact ? '9px' : '11px');
     controlsHintText.setPosition(cx, Math.min(height - 16, navY + 36));
 
@@ -466,7 +518,7 @@ export class TitleScene extends Phaser.Scene {
     const titleMap: Record<Exclude<OverlayTab, null>, string> = {
       hangar: 'HANGAR',
       missions: 'MISSIONS',
-      shop: 'CYBER SHOP',
+      shop: 'SUPPLY CACHE',
     };
 
     const state = saveStore.getState();
@@ -744,13 +796,11 @@ export class TitleScene extends Phaser.Scene {
       utilY,
       utilBtnW,
       utilH,
-      '🎬 WATCH AD (+20 💎)',
+      '🎁 SUPPLY DROP (+20 💎)',
       0x00f0ff,
       () => {
-        void adService.showRewardedAd(() => {
-          saveStore.addGems(20);
-          synthAudio.playPickup(6);
-        });
+        saveStore.addGems(20);
+        synthAudio.playPickup(6);
       },
       compact ? '10px' : '11px'
     );
@@ -817,7 +867,7 @@ export class TitleScene extends Phaser.Scene {
         ry,
         btnW,
         Math.min(34, cardH - 12),
-        owned ? 'OWNED' : product.price,
+        owned ? 'ACTIVE' : 'CLAIM',
         owned ? 0x00e676 : product.accentColor,
         () => {
           void billingService.purchaseProduct(product.sku).then((ok) => {
@@ -833,33 +883,17 @@ export class TitleScene extends Phaser.Scene {
       root.add([box, titleText, descText, buyBtn.container]);
     });
 
-    const footerBtnW = (rowW - 12) * 0.5;
-    const restoreBtn = this.createNeonButton(
-      -(footerBtnW + 12) * 0.5,
-      footerY,
-      footerBtnW,
-      36,
-      'RESTORE PURCHASES',
-      0xb537f2,
-      () => {
-        void billingService.restorePurchases().then((restored) => {
-          synthAudio.playPickup(restored.length > 0 ? 6 : 2);
-        });
-      },
-      compact ? '10px' : '12px'
-    );
-
     const backBtn = this.createNeonButton(
-      (footerBtnW + 12) * 0.5,
+      0,
       footerY,
-      footerBtnW,
+      Math.min(220, rowW),
       36,
-      'BACK TO HANGAR',
+      'BACK TO HANGAR  [ESC]',
       0x00f0ff,
       () => this.closeOverlay(),
       compact ? '10px' : '12px'
     );
-    root.add([restoreBtn.container, backBtn.container]);
+    root.add([backBtn.container]);
   }
 
   private createNeonButton(

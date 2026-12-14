@@ -160,6 +160,12 @@ export class ArenaScene extends Phaser.Scene {
 
     this.cameras.main.setBounds(0, 0, WORLD_SIZE, WORLD_SIZE);
     this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
+    const applyCameraZoom = (w: number): void => {
+      this.cameras.main.setZoom(w >= 900 ? 1.22 : 1);
+    };
+    applyCameraZoom(this.scale.width);
+    const onResize = (size: Phaser.Structs.Size): void => applyCameraZoom(size.width);
+    this.scale.on(Phaser.Scale.Events.RESIZE, onResize);
 
     this.enemies = this.physics.add.group({
       classType: Enemy,
@@ -189,6 +195,7 @@ export class ArenaScene extends Phaser.Scene {
     this.emitHudUpdate(this.time.now, true);
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.scale.off(Phaser.Scale.Events.RESIZE, onResize);
       this.events.off('arena:pickDraft', this.handlePickDraft, this);
       this.events.off('arena:rerollDraft', this.handleRerollDraft, this);
       this.events.off('arena:revive', this.handleRevive, this);

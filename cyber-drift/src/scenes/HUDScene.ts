@@ -98,6 +98,7 @@ export class HUDScene extends Phaser.Scene {
   private isAdPending = false;
   private escKeyHandler?: (event: KeyboardEvent) => void;
   private novaKeyHandler?: (event: KeyboardEvent) => void;
+  private shortcutKeyHandler?: (event: KeyboardEvent) => void;
 
   constructor() {
     super({ key: 'HUDScene' });
@@ -157,8 +158,44 @@ export class HUDScene extends Phaser.Scene {
         this.triggerNova();
       };
       keyboard.on('keydown-ESC', this.escKeyHandler);
+      keyboard.on('keydown-P', this.escKeyHandler);
       keyboard.on('keydown-Q', this.novaKeyHandler);
       keyboard.on('keydown-E', this.novaKeyHandler);
+
+      this.shortcutKeyHandler = (event: KeyboardEvent) => {
+        if (event.repeat) {
+          return;
+        }
+        const key = event.key.toLowerCase();
+        if (key === 'm') {
+          this.toggleMute();
+          return;
+        }
+        if (this.activeDraft) {
+          if (key === '1' || key === '2' || key === '3') {
+            const idx = Number(key) - 1;
+            const choice = this.activeDraft.choices[idx];
+            if (choice) {
+              this.selectDraftOption(choice);
+            }
+          } else if (key === 'r') {
+            const cost = this.activeDraft.rerollCost ?? 0;
+            const shards = this.activeDraft.shards ?? this.latestState.shards;
+            if (shards >= cost) {
+              this.arenaScene?.events.emit('arena:rerollDraft');
+            }
+          }
+          return;
+        }
+        if (this.activeGameOver) {
+          if (key === 'enter' || key === 'r') {
+            this.restartRunFromModal();
+          } else if (key === 'h' || key === 'escape') {
+            this.returnToHangarFromModal();
+          }
+        }
+      };
+      keyboard.on('keydown', this.shortcutKeyHandler);
     }
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanup, this);
@@ -176,12 +213,17 @@ export class HUDScene extends Phaser.Scene {
 
     if (this.escKeyHandler) {
       this.input.keyboard?.off('keydown-ESC', this.escKeyHandler);
+      this.input.keyboard?.off('keydown-P', this.escKeyHandler);
       this.escKeyHandler = undefined;
     }
     if (this.novaKeyHandler) {
       this.input.keyboard?.off('keydown-Q', this.novaKeyHandler);
       this.input.keyboard?.off('keydown-E', this.novaKeyHandler);
       this.novaKeyHandler = undefined;
+    }
+    if (this.shortcutKeyHandler) {
+      this.input.keyboard?.off('keydown', this.shortcutKeyHandler);
+      this.shortcutKeyHandler = undefined;
     }
 
     this.destroyDraftModal();
@@ -739,15 +781,15 @@ export class HUDScene extends Phaser.Scene {
         ? headerY + 56 + cardH * 0.5 + idx * (cardH + gap)
         : h * 0.5 + 8;
 
-      const card = this.createDraftCard(cx, cy, cardW, cardH, choice, compact);
+      const card = this.createDraftCard(cx, cy, cardW, cardH, choice, compact, idx);
       root.add(card);
     });
 
     const rerollCost = draft.rerollCost ?? 0;
     const currentShards = draft.shards ?? this.latestState.shards;
     const canAfford = currentShards >= rerollCost;
-    const rerollLabel =
-      rerollCost > 0 ? `🎲 REROLL (AD · ${rerollCost}◆)` : '🎲 REROLL (AD)';
+    const rerollBase = rerollCost > 0 ? `🎲 REROLL (${rerollCost}◆)` : '🎲 REROLL (FREE)';
+    const rerollLabel = compact ? rerollBase : `${rerollBase}  [R]`;
     const rerollY = compact
       ? Math.min(h - 36, headerY + 56 + cards.length * (cardH + gap) + 18)
       : Math.min(h - 48, h * 0.5 + cardH * 0.5 + 48);
@@ -755,22 +797,15 @@ export class HUDScene extends Phaser.Scene {
     const rerollBtn = this.createActionButton(
       w * 0.5,
       rerollY,
-      230,
+      240,
       40,
       rerollLabel,
       canAfford ? 0xffb800 : 0x455a64,
       () => {
-        if (!canAfford || this.isAdPending) {
+        if (!canAfford) {
           return;
         }
-        this.isAdPending = true;
-        void adService
-          .showRewardedAd(() => {
-            this.arenaScene?.events.emit('arena:rerollDraft');
-          })
-          .finally(() => {
-            this.isAdPending = false;
-          });
+        this.arenaScene?.events.emit('arena:rerollDraft');
       },
       265,
       '14px'
@@ -787,7 +822,8 @@ export class HUDScene extends Phaser.Scene {
     width: number,
     height: number,
     option: DraftOption,
-    compact: boolean
+    compact: boolean,
+    index = 0
   ): Phaser.GameObjects.Container {
     const parsedColor = Number.parseInt(option.color.replace('#', ''), 16);
     const accent = Number.isNaN(parsedColor) ? 0x00f0ff : parsedColor;
@@ -812,8 +848,11 @@ export class HUDScene extends Phaser.Scene {
     };
     drawCard(false);
 
+    const badgeLabel = compact
+      ? option.badge.toUpperCase()
+      : `[${index + 1}]  ${option.badge.toUpperCase()}`;
     const badge = this.add
-      .text(0, -hh + (compact ? 13 : 17), option.badge.toUpperCase(), {
+      .text(0, -hh + (compact ? 13 : 17), badgeLabel, {
         fontFamily: FONT_MONO,
         fontSize: '11px',
         fontStyle: 'bold',
@@ -1049,23 +1088,16 @@ export class HUDScene extends Phaser.Scene {
         btnY,
         btnW,
         44,
-        '⚡ REVIVE (AD)',
+        '⚡ SECOND WIND',
         0x00e676,
         () => {
-          if (this.isAdPending || !this.activeGameOver?.reviveAvailable) {
+          if (!this.activeGameOver?.reviveAvailable) {
             return;
           }
-          this.isAdPending = true;
-          void adService
-            .showRewardedAd(() => {
-              this.activeGameOver = null;
-              this.destroyGameOverModal();
-              this.modalBackdrop.setVisible(false);
-              this.arenaScene?.events.emit('arena:revive');
-            })
-            .finally(() => {
-              this.isAdPending = false;
-            });
+          this.activeGameOver = null;
+          this.destroyGameOverModal();
+          this.modalBackdrop.setVisible(false);
+          this.arenaScene?.events.emit('arena:revive');
         },
         275,
         '15px'
@@ -1074,46 +1106,18 @@ export class HUDScene extends Phaser.Scene {
       btnY += 54;
     }
 
-    const canDouble = !data.doubleShardsUsed && data.shards > 0;
-    const doubleBtn = this.createActionButton(
+    const playAgainBtn = this.createActionButton(
       0,
       btnY,
       btnW,
       44,
-      data.doubleShardsUsed ? '◆ 2× SHARDS CLAIMED' : '◆ 2× SHARDS (AD)',
-      canDouble ? 0xffb800 : 0x455a64,
-      () => {
-        if (
-          this.isAdPending ||
-          !this.activeGameOver ||
-          this.activeGameOver.doubleShardsUsed ||
-          this.activeGameOver.shards <= 0
-        ) {
-          return;
-        }
-        this.isAdPending = true;
-        void adService
-          .showRewardedAd(() => {
-            if (!this.activeGameOver || this.activeGameOver.doubleShardsUsed) {
-              return;
-            }
-            this.activeGameOver.doubleShardsUsed = true;
-            this.activeGameOver.shards *= 2;
-            this.arenaScene?.events.emit('arena:doubleShards');
-            synthAudio.playLevelUp();
-            this.rebuildGameOverModal();
-          })
-          .finally(() => {
-            this.isAdPending = false;
-          });
-      },
+      '▶ PLAY AGAIN  [ENTER]',
+      0x00e676,
+      () => this.restartRunFromModal(),
       275,
       '14px'
     );
-    if (!canDouble) {
-      doubleBtn.container.setAlpha(0.55);
-    }
-    root.add(doubleBtn.container);
+    root.add(playAgainBtn.container);
     btnY += 54;
 
     const hangarBtn = this.createActionButton(
@@ -1121,21 +1125,31 @@ export class HUDScene extends Phaser.Scene {
       btnY,
       btnW,
       44,
-      '⚙ HANGAR',
+      '⚙ HANGAR  [H]',
       0x00f0ff,
-      () => {
-        void adService.showInterstitial();
-        this.activeGameOver = null;
-        this.destroyGameOverModal();
-        this.modalBackdrop.setVisible(false);
-        this.scene.stop('ArenaScene');
-        this.scene.stop('HUDScene');
-        this.scene.start('TitleScene');
-      },
+      () => this.returnToHangarFromModal(),
       275,
       '15px'
     );
     root.add(hangarBtn.container);
+  }
+
+  private restartRunFromModal(): void {
+    this.activeGameOver = null;
+    this.destroyGameOverModal();
+    this.modalBackdrop.setVisible(false);
+    this.scene.stop('ArenaScene');
+    this.scene.stop('HUDScene');
+    this.scene.start('ArenaScene');
+  }
+
+  private returnToHangarFromModal(): void {
+    this.activeGameOver = null;
+    this.destroyGameOverModal();
+    this.modalBackdrop.setVisible(false);
+    this.scene.stop('ArenaScene');
+    this.scene.stop('HUDScene');
+    this.scene.start('TitleScene');
   }
 
   private destroyGameOverModal(): void {
