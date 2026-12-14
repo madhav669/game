@@ -94,11 +94,11 @@ cd android && ./gradlew assembleDebug
 
 ---
 
-## Repository Notes
+## Repository Layout
 
 - `cyber-drift/` — Main **Vector Drift** game source, tests, and Capacitor Android config.
+- `docs/screenshots/` — Screenshots used in documentation.
 - `.github/workflows/deploy-pages.yml` — Automated test, build, and GitHub Pages deployment.
-- `neon-bastion/` — Archived earlier prototype kept for reference.
 
 ---
 
