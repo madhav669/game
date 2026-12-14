@@ -146,6 +146,7 @@ export class ArenaScene extends Phaser.Scene {
 
     this.createParallaxStarfield();
     this.createArenaGridAndFrame();
+    this.cameras.main.fadeIn(220, 7, 9, 15);
 
     const center = WORLD_SIZE * 0.5;
     this.player = new Player(this, center, center);

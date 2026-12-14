@@ -118,6 +118,7 @@ export class HUDScene extends Phaser.Scene {
 
     this.layoutAll(this.scale.width, this.scale.height);
     this.renderHudState();
+    this.showControlsOnboardingHint();
 
     this.bindEvents();
   }
@@ -820,28 +821,35 @@ export class HUDScene extends Phaser.Scene {
       })
       .setOrigin(0.5);
 
+    const iconG = this.drawDraftOptionIcon(
+      option.id,
+      accent,
+      compact ? -hw + 28 : 0,
+      compact ? 6 : -hh + 60
+    );
+
     const title = this.add
-      .text(0, compact ? -10 : -hh + 58, option.title, {
+      .text(compact ? 14 : 0, compact ? -14 : -hh + 94, option.title, {
         fontFamily: FONT_MONO,
-        fontSize: compact ? '15px' : '17px',
+        fontSize: compact ? '14px' : '16px',
         fontStyle: 'bold',
         color: '#FFFFFF',
         align: 'center',
-        wordWrap: { width: width - 22 },
+        wordWrap: { width: compact ? width - 72 : width - 22 },
       })
       .setOrigin(0.5);
 
     const desc = this.add
-      .text(0, compact ? 22 : 24, option.subtitle, {
+      .text(compact ? 14 : 0, compact ? 18 : 34, option.subtitle, {
         fontFamily: FONT_MONO,
-        fontSize: compact ? '11px' : '13px',
+        fontSize: compact ? '11px' : '12px',
         color: '#B8D8E6',
         align: 'center',
-        wordWrap: { width: width - 24 },
+        wordWrap: { width: compact ? width - 72 : width - 24 },
       })
       .setOrigin(0.5);
 
-    card.add([bg, badge, title, desc]);
+    card.add([bg, badge, iconG, title, desc]);
     card.setSize(width, height);
     card.setInteractive({ useHandCursor: true });
 
@@ -1135,5 +1143,119 @@ export class HUDScene extends Phaser.Scene {
       this.gameOverContainer.destroy(true);
       this.gameOverContainer = undefined;
     }
+  }
+
+  private showControlsOnboardingHint(): void {
+    const w = this.scale.width;
+    const h = this.scale.height;
+    const compact = w < 520;
+    const hint = this.add
+      .text(
+        w * 0.5,
+        h - (compact ? 24 : 28),
+        compact
+          ? 'DRAG LEFT TO STEER  •  TAP DASH / NOVA'
+          : 'MOVE: WASD / ARROWS  •  DASH: SPACE  •  NOVA: Q  •  PAUSE: ESC',
+        {
+          fontFamily: FONT_MONO,
+          fontSize: compact ? '10px' : '12px',
+          fontStyle: 'bold',
+          color: '#7CEEFF',
+          backgroundColor: '#07111fcc',
+          padding: { x: 10, y: 5 },
+        }
+      )
+      .setOrigin(0.5)
+      .setDepth(195)
+      .setAlpha(0.95);
+
+    this.tweens.add({
+      targets: hint,
+      alpha: 0,
+      delay: 3800,
+      duration: 900,
+      onComplete: () => hint.destroy(),
+    });
+  }
+
+  private drawDraftOptionIcon(
+    id: string,
+    accent: number,
+    x: number,
+    y: number
+  ): Phaser.GameObjects.Graphics {
+    const g = this.add.graphics({ x, y });
+    g.fillStyle(accent, 0.14);
+    g.fillCircle(0, 0, 15);
+    g.lineStyle(1.8, accent, 0.95);
+    g.strokeCircle(0, 0, 15);
+    g.lineStyle(2, accent, 1);
+
+    switch (id) {
+      case 'pulse':
+        g.lineBetween(-4, 6, -4, -6);
+        g.lineBetween(4, 6, 4, -6);
+        break;
+      case 'tesla':
+        g.beginPath();
+        g.moveTo(2, -8);
+        g.lineTo(-4, 0);
+        g.lineTo(1, 0);
+        g.lineTo(-2, 8);
+        g.strokePath();
+        break;
+      case 'missile':
+        g.fillStyle(accent, 0.95);
+        g.fillTriangle(0, -8, -5, 6, 5, 6);
+        break;
+      case 'orbital':
+        g.strokeCircle(0, 0, 8);
+        g.fillStyle(accent, 1);
+        g.fillCircle(8, 0, 2.5);
+        g.fillCircle(-8, 0, 2.5);
+        break;
+      case 'railgun':
+        g.lineBetween(-9, 0, 9, 0);
+        g.lineBetween(3, -5, 9, 0);
+        g.lineBetween(3, 5, 9, 0);
+        break;
+      case 'saw':
+        g.strokeCircle(0, 0, 7);
+        g.lineBetween(-9, 0, 9, 0);
+        g.lineBetween(0, -9, 0, 9);
+        break;
+      case 'maxHp':
+        g.lineBetween(-6, 0, 6, 0);
+        g.lineBetween(0, -6, 0, 6);
+        break;
+      case 'moveSpeed':
+        g.lineBetween(-7, 4, 0, -5);
+        g.lineBetween(0, -5, 7, 4);
+        g.lineBetween(-5, 8, 0, 2);
+        g.lineBetween(0, 2, 5, 8);
+        break;
+      case 'crit':
+        g.strokeCircle(0, 0, 6);
+        g.lineBetween(-9, 0, -4, 0);
+        g.lineBetween(4, 0, 9, 0);
+        g.lineBetween(0, -9, 0, -4);
+        g.lineBetween(0, 4, 0, 9);
+        break;
+      case 'magnet':
+        g.beginPath();
+        g.moveTo(-6, -6);
+        g.lineTo(-6, 3);
+        g.lineTo(0, 7);
+        g.lineTo(6, 3);
+        g.lineTo(6, -6);
+        g.strokePath();
+        break;
+      default:
+        g.fillStyle(accent, 0.95);
+        g.fillCircle(0, 0, 5);
+        break;
+    }
+
+    return g;
   }
 }

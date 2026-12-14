@@ -74,6 +74,7 @@ export class TitleScene extends Phaser.Scene {
 
     this.layoutScene(this.scale.width, this.scale.height);
     this.syncStateUI(state);
+    this.cameras.main.fadeIn(220, 7, 9, 15);
 
     this.unsubscribeSave = saveStore.subscribe((nextState) => {
       this.syncStateUI(nextState);
@@ -156,7 +157,7 @@ export class TitleScene extends Phaser.Scene {
     this.mainContainer = this.add.container(0, 0).setDepth(10);
 
     const titleText = this.add
-      .text(0, 0, 'CYBER DRIFT', {
+      .text(0, 0, 'VECTOR DRIFT', {
         fontFamily: FONT_MONO,
         fontSize: '36px',
         fontStyle: 'bold',
@@ -168,7 +169,7 @@ export class TitleScene extends Phaser.Scene {
       .setName('titleText');
 
     const subtitleText = this.add
-      .text(0, 0, 'NEON SURVIVORS', {
+      .text(0, 0, 'NEON ARENA SURVIVORS', {
         fontFamily: FONT_MONO,
         fontSize: '14px',
         fontStyle: 'bold',
@@ -282,6 +283,15 @@ export class TitleScene extends Phaser.Scene {
     );
     shopBtn.container.setName('shopBtn');
 
+    const controlsHintText = this.add
+      .text(0, 0, 'WASD / ARROWS + SPACE TO DASH  •  DRAG TO STEER', {
+        fontFamily: FONT_MONO,
+        fontSize: '11px',
+        color: '#7398AD',
+      })
+      .setOrigin(0.5)
+      .setName('controlsHintText');
+
     this.mainContainer.add([
       titleText,
       subtitleText,
@@ -293,6 +303,7 @@ export class TitleScene extends Phaser.Scene {
       hangarBtn.container,
       missionsBtn.container,
       shopBtn.container,
+      controlsHintText,
     ]);
   }
 
@@ -324,6 +335,7 @@ export class TitleScene extends Phaser.Scene {
     const hangarBtn = this.mainContainer.getByName('hangarBtn') as Phaser.GameObjects.Container;
     const missionsBtn = this.mainContainer.getByName('missionsBtn') as Phaser.GameObjects.Container;
     const shopBtn = this.mainContainer.getByName('shopBtn') as Phaser.GameObjects.Container;
+    const controlsHintText = this.mainContainer.getByName('controlsHintText') as Phaser.GameObjects.Text;
 
     const topY = Math.max(46, height * 0.11);
     titleText.setFontSize(compact ? '30px' : '40px');
@@ -342,10 +354,10 @@ export class TitleScene extends Phaser.Scene {
     this.shipPreview.setPosition(cx, shipY);
     this.drawShowcaseGlow(cx, shipY);
 
-    const deployY = Math.min(height - 118, Math.max(shipY + 115, height * 0.69));
+    const deployY = Math.min(height - 134, Math.max(shipY + 115, height * 0.67));
     deployBtn.setPosition(cx, deployY);
 
-    const navY = Math.min(height - 42, deployY + 68);
+    const navY = Math.min(height - 58, deployY + 66);
     const gap = compact ? 8 : 14;
     const totalW = 118 + 126 + 106 + gap * 2;
     const scaleNav = totalW > width - 20 ? (width - 20) / totalW : 1;
@@ -357,6 +369,9 @@ export class TitleScene extends Phaser.Scene {
     hangarBtn.setPosition(cx - (122 + gap) * scaleNav, navY);
     missionsBtn.setPosition(cx, navY);
     shopBtn.setPosition(cx + (116 + gap) * scaleNav, navY);
+
+    controlsHintText.setFontSize(compact ? '9px' : '11px');
+    controlsHintText.setPosition(cx, Math.min(height - 16, navY + 36));
 
     this.drawScrollingGrid(width, height);
   }
