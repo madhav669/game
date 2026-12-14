@@ -30,7 +30,7 @@ interface OrbitDrone {
   speed: number;
 }
 
-const FONT_MONO = '"Courier New", monospace';
+const FONT_MONO = 'ui-monospace, "SF Mono", Menlo, Consolas, monospace';
 const GRID_CELL_SIZE = 48;
 
 /**
@@ -174,7 +174,7 @@ export class TitleScene extends Phaser.Scene {
     this.shipPreview = this.add
       .image(0, 0, TEXTURE_KEYS.player_ship)
       .setDepth(3)
-      .setScale(1.85)
+      .setDisplaySize(90, 90)
       .setTint(skin.tint);
 
     const droneConfigs = [
@@ -333,8 +333,8 @@ export class TitleScene extends Phaser.Scene {
     const controlsHintText = this.add
       .text(0, 0, 'WASD + SPACE: PLAY  •  ENTER: DEPLOY  •  [H] HANGAR  [M] MISSIONS  [S] SUPPLY  [V] MUTE', {
         fontFamily: FONT_MONO,
-        fontSize: '11px',
-        color: '#7398AD',
+        fontSize: '12px',
+        color: '#9CC7D8',
       })
       .setOrigin(0.5)
       .setName('controlsHintText');
@@ -422,7 +422,7 @@ export class TitleScene extends Phaser.Scene {
         ? 'DRAG LEFT TO STEER  •  TAP DASH / NOVA'
         : 'WASD + SPACE: PLAY  •  ENTER: DEPLOY  •  [H] HANGAR  [M] MISSIONS  [S] SUPPLY  [V] MUTE'
     );
-    controlsHintText.setFontSize(compact ? '9px' : '11px');
+    controlsHintText.setFontSize(compact ? '9px' : '12px');
     controlsHintText.setPosition(cx, Math.min(height - 16, navY + 36));
 
     this.drawScrollingGrid(width, height);
@@ -655,7 +655,7 @@ export class TitleScene extends Phaser.Scene {
 
       const icon = this.add
         .image(cx, cardY - cardH * 0.2, TEXTURE_KEYS.player_ship)
-        .setScale(0.55)
+        .setDisplaySize(28, 28)
         .setTint(skin.tint);
 
       const name = this.add

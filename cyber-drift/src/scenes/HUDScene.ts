@@ -42,7 +42,7 @@ interface ActionButton {
   color: number;
 }
 
-const FONT_MONO = '"Courier New", monospace';
+const FONT_MONO = 'ui-monospace, "SF Mono", Menlo, Consolas, monospace';
 const XP_BAR_HEIGHT = 6;
 const NOVA_RADIUS = 32;
 

@@ -39,15 +39,156 @@ export class BootScene extends Phaser.Scene {
     key: TextureKey,
     width: number,
     height: number,
-    draw: (g: Phaser.GameObjects.Graphics) => void
+    draw: (g: Phaser.GameObjects.Graphics) => void,
+    scaleMultiplier = 1
   ): void {
     if (this.textures.exists(key)) {
       return;
     }
-    const g = this.make.graphics({ x: 0, y: 0 }, false);
-    draw(g);
-    g.generateTexture(key, width, height);
-    g.destroy();
+
+    if (typeof document === 'undefined') {
+      const g = this.make.graphics({ x: 0, y: 0 }, false);
+      draw(g);
+      g.generateTexture(key, width, height);
+      g.destroy();
+      return;
+    }
+
+    // Render on a 2x-supersampled Canvas2D surface for crisp anti-aliased edges
+    const ss = 2;
+    const drawW = width * scaleMultiplier;
+    const drawH = height * scaleMultiplier;
+    const hiCanvas = document.createElement('canvas');
+    hiCanvas.width = drawW * ss;
+    hiCanvas.height = drawH * ss;
+    const hiCtx = hiCanvas.getContext('2d');
+    if (!hiCtx) {
+      const g = this.make.graphics({ x: 0, y: 0 }, false);
+      draw(g);
+      g.generateTexture(key, width, height);
+      g.destroy();
+      return;
+    }
+
+    hiCtx.scale(ss * scaleMultiplier, ss * scaleMultiplier);
+    hiCtx.lineJoin = 'round';
+    hiCtx.lineCap = 'round';
+    const proxy = this.createCanvasGraphicsProxy(hiCtx);
+    draw(proxy as unknown as Phaser.GameObjects.Graphics);
+
+    const tex = this.textures.createCanvas(key, drawW, drawH);
+    if (tex) {
+      const outCtx = tex.getContext();
+      outCtx.imageSmoothingEnabled = true;
+      outCtx.imageSmoothingQuality = 'high';
+      outCtx.clearRect(0, 0, drawW, drawH);
+      outCtx.drawImage(hiCanvas, 0, 0, drawW, drawH);
+      tex.refresh();
+    }
+  }
+
+  private createCanvasGraphicsProxy(ctx: CanvasRenderingContext2D) {
+    let fillCss = '#ffffff';
+    let strokeCss = '#ffffff';
+    let lineW = 1;
+
+    const toRgba = (color: number, alpha = 1): string => {
+      const r = (color >> 16) & 0xff;
+      const gr = (color >> 8) & 0xff;
+      const b = color & 0xff;
+      return `rgba(${r}, ${gr}, ${b}, ${alpha})`;
+    };
+
+    const tracePoints = (pts: Phaser.Types.Math.Vector2Like[], close = false) => {
+      if (pts.length === 0) return;
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x ?? 0, pts[0].y ?? 0);
+      for (let i = 1; i < pts.length; i++) {
+        ctx.lineTo(pts[i].x ?? 0, pts[i].y ?? 0);
+      }
+      if (close) ctx.closePath();
+    };
+
+    return {
+      fillStyle: (color: number, alpha = 1) => {
+        fillCss = toRgba(color, alpha);
+      },
+      lineStyle: (width: number, color: number, alpha = 1) => {
+        lineW = width;
+        strokeCss = toRgba(color, alpha);
+      },
+      fillPoints: (pts: Phaser.Types.Math.Vector2Like[], close = false) => {
+        tracePoints(pts, close);
+        ctx.fillStyle = fillCss;
+        ctx.fill();
+      },
+      strokePoints: (pts: Phaser.Types.Math.Vector2Like[], close = false) => {
+        tracePoints(pts, close);
+        ctx.lineWidth = lineW;
+        ctx.strokeStyle = strokeCss;
+        ctx.stroke();
+      },
+      fillTriangle: (x1: number, y1: number, x2: number, y2: number, x3: number, y3: number) => {
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.lineTo(x3, y3);
+        ctx.closePath();
+        ctx.fillStyle = fillCss;
+        ctx.fill();
+      },
+      fillRect: (x: number, y: number, w: number, h: number) => {
+        ctx.fillStyle = fillCss;
+        ctx.fillRect(x, y, w, h);
+      },
+      strokeRect: (x: number, y: number, w: number, h: number) => {
+        ctx.lineWidth = lineW;
+        ctx.strokeStyle = strokeCss;
+        ctx.strokeRect(x, y, w, h);
+      },
+      fillRoundedRect: (x: number, y: number, w: number, h: number, r = 0) => {
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, r);
+        ctx.fillStyle = fillCss;
+        ctx.fill();
+      },
+      strokeRoundedRect: (x: number, y: number, w: number, h: number, r = 0) => {
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, r);
+        ctx.lineWidth = lineW;
+        ctx.strokeStyle = strokeCss;
+        ctx.stroke();
+      },
+      fillCircle: (x: number, y: number, r: number) => {
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fillStyle = fillCss;
+        ctx.fill();
+      },
+      strokeCircle: (x: number, y: number, r: number) => {
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.lineWidth = lineW;
+        ctx.strokeStyle = strokeCss;
+        ctx.stroke();
+      },
+      lineBetween: (x1: number, y1: number, x2: number, y2: number) => {
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.lineWidth = lineW;
+        ctx.strokeStyle = strokeCss;
+        ctx.stroke();
+      },
+      beginPath: () => ctx.beginPath(),
+      moveTo: (x: number, y: number) => ctx.moveTo(x, y),
+      lineTo: (x: number, y: number) => ctx.lineTo(x, y),
+      strokePath: () => {
+        ctx.lineWidth = lineW;
+        ctx.strokeStyle = strokeCss;
+        ctx.stroke();
+      },
+    };
   }
 
   private regularPolygonPoints(
@@ -132,7 +273,7 @@ export class BootScene extends Phaser.Scene {
         ],
         true
       );
-    });
+    }, 3);
 
     this.createTexture(TEXTURE_KEYS.enemy_swarmer, 32, 32, (g) => {
       g.fillStyle(0xff2a6d, 0.22);

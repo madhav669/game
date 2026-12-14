@@ -78,7 +78,10 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     scene.physics.add.existing(this);
 
     this.setDepth(10);
-    this.setCircle(16, 8, 8);
+    if (typeof this.setDisplaySize === 'function') {
+      this.setDisplaySize(48, 48);
+    }
+    this.setCircle(16, (this.width - 32) * 0.5, (this.height - 32) * 0.5);
   }
 
   /**
